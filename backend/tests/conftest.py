@@ -8,13 +8,31 @@ or override via ``TEST_DATABASE_URL``).
 import getpass
 import os
 
+from sqlalchemy.engine import make_url
+
+ALLOWED_TEST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+REQUIRED_TEST_DATABASE = "twiggy_genie_test"
+
 
 def _configure_test_environment() -> None:
-    """Force an isolated test database before any application modules are imported."""
+    """Force an isolated local test database before any app modules are imported."""
     default_test_db = (
-        f"postgresql+psycopg://{getpass.getuser()}@localhost:5432/twiggy_genie_test"
+        f"postgresql+psycopg://{getpass.getuser()}@localhost:5432/{REQUIRED_TEST_DATABASE}"
     )
-    os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or default_test_db
+    target_url = os.environ.get("TEST_DATABASE_URL") or default_test_db
+    parsed = make_url(target_url)
+
+    if parsed.host not in ALLOWED_TEST_HOSTS:
+        raise RuntimeError(
+            f"Refusing to run tests against non-local host: {parsed.host!r}"
+        )
+    if parsed.database != REQUIRED_TEST_DATABASE:
+        raise RuntimeError(
+            f"Refusing to run tests against database {parsed.database!r}; "
+            f"expected {REQUIRED_TEST_DATABASE!r}"
+        )
+
+    os.environ["DATABASE_URL"] = target_url
     os.environ["ENVIRONMENT"] = "test"
 
 
