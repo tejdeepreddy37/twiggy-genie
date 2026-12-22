@@ -77,40 +77,40 @@ def test_alembic_upgrade_head_in_isolated_schema(
                     assert EXPECTED_TABLES.issubset(tables)
 
                     # Verify migration-created schema is usable by the ORM
-                    db = Session(bind=mig_conn)
-                    user = User(email="mig_user@example.com", password_hash="hashed")
-                    profile = UserProfile(user=user, diet="veg", allergens=[])
-                    restaurant = Restaurant(
-                        id="R801",
-                        name="Migration Bistro",
-                        city="Bengaluru",
-                        cuisine="South Indian",
-                        description="Test",
-                        lat=12.97,
-                        lng=77.59,
-                        rating=4.5,
-                        open_hours="09:00-22:00",
-                        is_open=True,
-                        price_band=2,
-                    )
-                    dish = Dish(
-                        id="D8001",
-                        restaurant_id="R801",
-                        name="Migration Dosa",
-                        veg_type="veg",
-                        jain_friendly=True,
-                        spice_level=2,
-                        allergens=[],
-                        price_paise=12000,
-                        prep_minutes=15,
-                        rating=4.3,
-                    )
-                    db.add_all([user, profile, restaurant, dish])
-                    db.commit()
+                    with Session(bind=mig_conn) as db:
+                        user = User(email="mig_user@example.com", password_hash="hashed")
+                        profile = UserProfile(user=user, diet="veg", allergens=[])
+                        restaurant = Restaurant(
+                            id="R801",
+                            name="Migration Bistro",
+                            city="Bengaluru",
+                            cuisine="South Indian",
+                            description="Test",
+                            lat=12.97,
+                            lng=77.59,
+                            rating=4.5,
+                            open_hours="09:00-22:00",
+                            is_open=True,
+                            price_band=2,
+                        )
+                        dish = Dish(
+                            id="D8001",
+                            restaurant_id="R801",
+                            name="Migration Dosa",
+                            veg_type="veg",
+                            jain_friendly=True,
+                            spice_level=2,
+                            allergens=[],
+                            price_paise=12000,
+                            prep_minutes=15,
+                            rating=4.3,
+                        )
+                        db.add_all([user, profile, restaurant, dish])
+                        db.commit()
 
-                    loaded = db.get(Dish, "D8001")
-                    assert loaded is not None
-                    assert loaded.restaurant.name == "Migration Bistro"
+                        loaded = db.get(Dish, "D8001")
+                        assert loaded is not None
+                        assert loaded.restaurant.name == "Migration Bistro"
             finally:
                 mig_engine.dispose()
         except BaseException as exc:

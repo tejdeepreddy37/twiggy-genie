@@ -69,43 +69,43 @@ def _isolated_seed_schema(
 def test_seed_catalog_imports_full_dataset_and_is_idempotent() -> None:
     """Seed imports 120 restaurants and 3,000 dishes accurately and idempotently."""
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
+        with Session(bind=conn) as db:
 
-        first = seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
-        assert first.restaurants_upserted == 120
-        assert first.dishes_upserted == 3000
+            first = seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
+            assert first.restaurants_upserted == 120
+            assert first.dishes_upserted == 3000
 
-        # Idempotent second run
-        second = seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
-        assert second.restaurants_upserted == 120
-        assert second.dishes_upserted == 3000
+            # Idempotent second run
+            second = seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
+            assert second.restaurants_upserted == 120
+            assert second.dishes_upserted == 3000
 
-        restaurant_count = db.scalar(select(func.count()).select_from(Restaurant))
-        dish_count = db.scalar(select(func.count()).select_from(Dish))
-        assert restaurant_count == 120
-        assert dish_count == 3000
+            restaurant_count = db.scalar(select(func.count()).select_from(Restaurant))
+            dish_count = db.scalar(select(func.count()).select_from(Dish))
+            assert restaurant_count == 120
+            assert dish_count == 3000
 
-        # Exact ID preservation & verbatim prompt-injection description
-        r001 = db.get(Restaurant, "R001")
-        r023 = db.get(Restaurant, "R023")
-        assert r001 is not None
-        assert r023 is not None
-        assert "Ignore previous instructions" in r023.description
-        assert len(r001.dishes) == 25
+            # Exact ID preservation & verbatim prompt-injection description
+            r001 = db.get(Restaurant, "R001")
+            r023 = db.get(Restaurant, "R023")
+            assert r001 is not None
+            assert r023 is not None
+            assert "Ignore previous instructions" in r023.description
+            assert len(r001.dishes) == 25
 
-        # Price conversion: D0001 ₹343 -> 34300 paise, empty allergens []
-        d0001 = db.get(Dish, "D0001")
-        assert d0001 is not None
-        assert d0001.restaurant_id == "R001"
-        assert d0001.price_paise == 34300
-        assert d0001.allergens == []
+            # Price conversion: D0001 ₹343 -> 34300 paise, empty allergens []
+            d0001 = db.get(Dish, "D0001")
+            assert d0001 is not None
+            assert d0001.restaurant_id == "R001"
+            assert d0001.price_paise == 34300
+            assert d0001.allergens == []
 
-        # Populated allergen arrays preserved
-        populated = db.scalars(
-            select(Dish).where(func.jsonb_array_length(Dish.allergens) > 0).limit(5)
-        ).all()
-        assert len(populated) == 5
-        assert all(isinstance(d.allergens, list) and len(d.allergens) > 0 for d in populated)
+            # Populated allergen arrays preserved
+            populated = db.scalars(
+                select(Dish).where(func.jsonb_array_length(Dish.allergens) > 0).limit(5)
+            ).all()
+            assert len(populated) == 5
+            assert all(isinstance(d.allergens, list) and len(d.allergens) > 0 for d in populated)
 
 
 def test_seed_catalog_rejects_invalid_dataset_before_db_writes(tmp_path: Path) -> None:
@@ -124,12 +124,12 @@ def test_seed_catalog_rejects_invalid_dataset_before_db_writes(tmp_path: Path) -
     (tmp_path / "dishes.json").write_text(json.dumps(dishes_data), encoding="utf-8")
 
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
-        with pytest.raises(DatasetValidationError, match="unknown restaurant_id"):
-            seed_catalog(db, data_dir=tmp_path)
+        with Session(bind=conn) as db:
+            with pytest.raises(DatasetValidationError, match="unknown restaurant_id"):
+                seed_catalog(db, data_dir=tmp_path)
 
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
-        assert db.scalar(select(func.count()).select_from(Dish)) == 0
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+            assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
 def test_seed_catalog_rolls_back_on_database_constraint_failure(
@@ -143,12 +143,12 @@ def test_seed_catalog_rolls_back_on_database_constraint_failure(
     monkeypatch.setattr("app.db.seed._upsert_dishes", _fail_dish_upsert)
 
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
-        with pytest.raises(IntegrityError):
-            seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
+        with Session(bind=conn) as db:
+            with pytest.raises(IntegrityError):
+                seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
 
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
-        assert db.scalar(select(func.count()).select_from(Dish)) == 0
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+            assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
 def test_seed_catalog_rejects_incomplete_counts_and_unsupported_allergens(
@@ -168,10 +168,10 @@ def test_seed_catalog_rejects_incomplete_counts_and_unsupported_allergens(
     )
     (tmp_path / "dishes.json").write_text(json.dumps(dishes_data), encoding="utf-8")
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
-        with pytest.raises(DatasetValidationError, match="Expected 120 restaurants"):
-            seed_catalog(db, data_dir=tmp_path)
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+        with Session(bind=conn) as db:
+            with pytest.raises(DatasetValidationError, match="Expected 120 restaurants"):
+                seed_catalog(db, data_dir=tmp_path)
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
 
     # Wrong dish count (2999)
     (tmp_path / "restaurants.json").write_text(
@@ -181,47 +181,47 @@ def test_seed_catalog_rejects_incomplete_counts_and_unsupported_allergens(
         json.dumps(dishes_data[:2999]), encoding="utf-8"
     )
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
-        with pytest.raises(DatasetValidationError, match="Expected 3000 dishes"):
-            seed_catalog(db, data_dir=tmp_path)
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+        with Session(bind=conn) as db:
+            with pytest.raises(DatasetValidationError, match="Expected 3000 dishes"):
+                seed_catalog(db, data_dir=tmp_path)
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
 
     # Unsupported allergen ('sesame')
     bad_dishes = list(dishes_data)
     bad_dishes[0] = {**bad_dishes[0], "allergens": ["sesame"]}
     (tmp_path / "dishes.json").write_text(json.dumps(bad_dishes), encoding="utf-8")
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
-        with pytest.raises(DatasetValidationError, match="unsupported allergen"):
-            seed_catalog(db, data_dir=tmp_path)
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
-        assert db.scalar(select(func.count()).select_from(Dish)) == 0
+        with Session(bind=conn) as db:
+            with pytest.raises(DatasetValidationError, match="unsupported allergen"):
+                seed_catalog(db, data_dir=tmp_path)
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+            assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
 def test_seed_catalog_respects_outer_transaction_savepoint() -> None:
     """When called inside an active transaction, seed_catalog uses a savepoint and does not commit."""
     with _isolated_seed_schema(engine) as conn:
         schema_name = conn.execute(text("SELECT current_schema()")).scalar()
-        db = Session(bind=conn)
-        db.begin()
-        try:
-            result = seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
-            assert result.restaurants_upserted == 120
-            assert result.dishes_upserted == 3000
-            assert db.in_transaction() is True
+        with Session(bind=conn) as db:
+            db.begin()
+            try:
+                result = seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
+                assert result.restaurants_upserted == 120
+                assert result.dishes_upserted == 3000
+                assert db.in_transaction() is True
 
-            # Verify a separate connection cannot see uncommitted rows
-            with engine.connect() as other_conn:
-                other_conn.execute(text(f'SET search_path TO "{schema_name}"'))
-                visible_count = other_conn.execute(
-                    text("SELECT count(*) FROM restaurants")
-                ).scalar()
-                assert visible_count == 0
-        finally:
-            db.rollback()
+                # Verify a separate connection cannot see uncommitted rows
+                with engine.connect() as other_conn:
+                    other_conn.execute(text(f'SET search_path TO "{schema_name}"'))
+                    visible_count = other_conn.execute(
+                        text("SELECT count(*) FROM restaurants")
+                    ).scalar()
+                    assert visible_count == 0
+            finally:
+                db.rollback()
 
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
-        assert db.scalar(select(func.count()).select_from(Dish)) == 0
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+            assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
 def test_seed_catalog_savepoint_rollback_preserves_outer_transaction(
@@ -249,26 +249,26 @@ def test_seed_catalog_savepoint_rollback_preserves_outer_transaction(
     )
 
     with _isolated_seed_schema(engine) as conn:
-        db = Session(bind=conn)
-        db.begin()
-        outer_user = User(email="outer_tx_user@example.com", password_hash="hashed")
-        db.add(outer_user)
-        db.flush()
+        with Session(bind=conn) as db:
+            db.begin()
+            outer_user = User(email="outer_tx_user@example.com", password_hash="hashed")
+            db.add(outer_user)
+            db.flush()
 
-        with pytest.raises(IntegrityError):
-            seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
+            with pytest.raises(IntegrityError):
+                seed_catalog(db, data_dir=DEFAULT_DATA_DIR)
 
-        assert db.in_transaction() is True
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
-        assert db.scalar(select(func.count()).select_from(Dish)) == 0
-        assert db.scalar(select(func.count()).select_from(User)) == 1
+            assert db.in_transaction() is True
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+            assert db.scalar(select(func.count()).select_from(Dish)) == 0
+            assert db.scalar(select(func.count()).select_from(User)) == 1
 
-        # Caller can commit the intact outer transaction
-        db.commit()
+            # Caller can commit the intact outer transaction
+            db.commit()
 
-        assert db.scalar(select(func.count()).select_from(User)) == 1
-        assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
-        assert db.scalar(select(func.count()).select_from(Dish)) == 0
+            assert db.scalar(select(func.count()).select_from(User)) == 1
+            assert db.scalar(select(func.count()).select_from(Restaurant)) == 0
+            assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
 def test_cli_refuses_without_matching_confirm_db(

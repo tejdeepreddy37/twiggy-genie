@@ -329,278 +329,251 @@ def test_jsonb_shape_constraints_enforced_in_postgres() -> None:
     """JSONB array/object CHECK constraints allow valid empty values and reject wrong shapes/null."""
     now = datetime.now(timezone.utc)
     with _isolated_schema(engine) as (conn, _schema):
-        db = Session(bind=conn)
-        user, _restaurant, _dish, cart = _seed_base_entities(db)
-        db.commit()
+        with Session(bind=conn) as db:
+            user, _restaurant, _dish, cart = _seed_base_entities(db)
+            db.commit()
 
-        # Valid empty array on ConversationSession and valid empty object on OrderConfirmation
-        sess = ConversationSession(
-            user_id=user.id,
-            extra_allergens=[],
-            expires_at=now + timedelta(minutes=30),
-        )
-        conf = OrderConfirmation(
-            confirmation_token="tok_valid_empty",
-            user_id=user.id,
-            cart_id=cart.id,
-            cart_version=1,
-            profile_version=1,
-            effective_restrictions={},
-            snapshot_hash="a" * 64,
-            snapshot_payload={},
-            total_paise=18000,
-            expires_at=now + timedelta(minutes=5),
-        )
-        db.add_all([sess, conf])
-        db.commit()
-
-        # Wrong shape: object in UserProfile.allergens (expects array)
-        bad_user = User(email="bad_shape@example.com", password_hash="x")
-        db.add(bad_user)
-        db.flush()
-        db.add(UserProfile(user_id=bad_user.id, allergens={"peanut": True}))  # type: ignore[arg-type]
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
-
-        # JSON null in Dish.allergens
-        with pytest.raises(IntegrityError):
-            db.execute(
-                text(
-                    "INSERT INTO dishes (id, restaurant_id, name, veg_type, jain_friendly, "
-                    "spice_level, allergens, price_paise, prep_minutes, rating) "
-                    "VALUES ('D9999', 'R001', 'Bad Dish', 'veg', false, 1, 'null'::jsonb, 10000, 10, 4.0)"
-                )
+            # Valid empty array on ConversationSession and valid empty object on OrderConfirmation
+            sess = ConversationSession(
+                user_id=user.id,
+                extra_allergens=[],
+                expires_at=now + timedelta(minutes=30),
             )
-        db.rollback()
-
-        # Wrong shape: array in OrderConfirmation.snapshot_payload (expects object)
-        db.add(
-            OrderConfirmation(
-                confirmation_token="tok_bad_payload",
+            conf = OrderConfirmation(
+                confirmation_token="tok_valid_empty",
                 user_id=user.id,
                 cart_id=cart.id,
                 cart_version=1,
                 profile_version=1,
                 effective_restrictions={},
-                snapshot_hash="b" * 64,
-                snapshot_payload=["not", "an", "object"],  # type: ignore[arg-type]
-                total_paise=18000,
-                expires_at=now + timedelta(minutes=5),
-            )
-        )
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
-
-        # Wrong shape: object in ConversationSession.extra_allergens (expects array)
-        db.add(
-            ConversationSession(
-                user_id=user.id,
-                extra_allergens={"peanut": True},  # type: ignore[arg-type]
-                expires_at=now + timedelta(minutes=30),
-            )
-        )
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
-
-        # Wrong shape: array in OrderConfirmation.effective_restrictions (expects object)
-        db.add(
-            OrderConfirmation(
-                confirmation_token="tok_bad_restrictions",
-                user_id=user.id,
-                cart_id=cart.id,
-                cart_version=1,
-                profile_version=1,
-                effective_restrictions=["peanut"],  # type: ignore[arg-type]
-                snapshot_hash="c" * 64,
+                snapshot_hash="a" * 64,
                 snapshot_payload={},
                 total_paise=18000,
                 expires_at=now + timedelta(minutes=5),
             )
-        )
-        with pytest.raises(IntegrityError):
+            db.add_all([sess, conf])
+            db.commit()
+
+            # Wrong shape: object in UserProfile.allergens (expects array)
+            bad_user = User(email="bad_shape@example.com", password_hash="x")
+            db.add(bad_user)
             db.flush()
-        db.rollback()
+            db.add(UserProfile(user_id=bad_user.id, allergens={"peanut": True}))  # type: ignore[arg-type]
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
+
+            # JSON null in Dish.allergens
+            with pytest.raises(IntegrityError):
+                db.execute(
+                    text(
+                        "INSERT INTO dishes (id, restaurant_id, name, veg_type, jain_friendly, "
+                        "spice_level, allergens, price_paise, prep_minutes, rating) "
+                        "VALUES ('D9999', 'R001', 'Bad Dish', 'veg', false, 1, 'null'::jsonb, 10000, 10, 4.0)"
+                    )
+                )
+            db.rollback()
+
+            # Wrong shape: array in OrderConfirmation.snapshot_payload (expects object)
+            db.add(
+                OrderConfirmation(
+                    confirmation_token="tok_bad_payload",
+                    user_id=user.id,
+                    cart_id=cart.id,
+                    cart_version=1,
+                    profile_version=1,
+                    effective_restrictions={},
+                    snapshot_hash="b" * 64,
+                    snapshot_payload=["not", "an", "object"],  # type: ignore[arg-type]
+                    total_paise=18000,
+                    expires_at=now + timedelta(minutes=5),
+                )
+            )
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
+
+            # Wrong shape: object in ConversationSession.extra_allergens (expects array)
+            db.add(
+                ConversationSession(
+                    user_id=user.id,
+                    extra_allergens={"peanut": True},  # type: ignore[arg-type]
+                    expires_at=now + timedelta(minutes=30),
+                )
+            )
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
+
+            # Wrong shape: array in OrderConfirmation.effective_restrictions (expects object)
+            db.add(
+                OrderConfirmation(
+                    confirmation_token="tok_bad_restrictions",
+                    user_id=user.id,
+                    cart_id=cart.id,
+                    cart_version=1,
+                    profile_version=1,
+                    effective_restrictions=["peanut"],  # type: ignore[arg-type]
+                    snapshot_hash="c" * 64,
+                    snapshot_payload={},
+                    total_paise=18000,
+                    expires_at=now + timedelta(minutes=5),
+                )
+            )
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
 
 
 def test_order_confirmation_session_binding_constraint() -> None:
     """OrderConfirmation requires session_id and session_version to be both NULL or both non-NULL."""
     now = datetime.now(timezone.utc)
     with _isolated_schema(engine) as (conn, _schema):
-        db = Session(bind=conn)
-        user, _restaurant, _dish, cart = _seed_base_entities(db)
-        sess = ConversationSession(
-            user_id=user.id,
-            effective_diet="veg",
-            extra_allergens=["peanut"],
-            version=2,
-            expires_at=now + timedelta(minutes=30),
-        )
-        db.add(sess)
-        db.commit()
+        with Session(bind=conn) as db:
+            user, _restaurant, _dish, cart = _seed_base_entities(db)
+            sess = ConversationSession(
+                user_id=user.id,
+                effective_diet="veg",
+                extra_allergens=["peanut"],
+                version=2,
+                expires_at=now + timedelta(minutes=30),
+            )
+            db.add(sess)
+            db.commit()
 
-        # Valid: both NULL
-        db.add(
-            OrderConfirmation(
-                confirmation_token="tok_no_session",
-                user_id=user.id,
-                cart_id=cart.id,
-                cart_version=1,
-                profile_version=1,
-                session_id=None,
-                session_version=None,
-                effective_restrictions={"diet": "veg"},
-                snapshot_hash="c" * 64,
-                snapshot_payload={"total_paise": 18000},
-                total_paise=18000,
-                expires_at=now + timedelta(minutes=5),
+            # Valid: both NULL
+            db.add(
+                OrderConfirmation(
+                    confirmation_token="tok_no_session",
+                    user_id=user.id,
+                    cart_id=cart.id,
+                    cart_version=1,
+                    profile_version=1,
+                    session_id=None,
+                    session_version=None,
+                    effective_restrictions={"diet": "veg"},
+                    snapshot_hash="c" * 64,
+                    snapshot_payload={"total_paise": 18000},
+                    total_paise=18000,
+                    expires_at=now + timedelta(minutes=5),
+                )
             )
-        )
-        # Valid: both non-NULL
-        db.add(
-            OrderConfirmation(
-                confirmation_token="tok_with_session",
-                user_id=user.id,
-                cart_id=cart.id,
-                cart_version=1,
-                profile_version=1,
-                session_id=sess.id,
-                session_version=sess.version,
-                effective_restrictions={"diet": "veg", "allergens": ["peanut"]},
-                snapshot_hash="d" * 64,
-                snapshot_payload={"total_paise": 18000},
-                total_paise=18000,
-                expires_at=now + timedelta(minutes=5),
+            # Valid: both non-NULL
+            db.add(
+                OrderConfirmation(
+                    confirmation_token="tok_with_session",
+                    user_id=user.id,
+                    cart_id=cart.id,
+                    cart_version=1,
+                    profile_version=1,
+                    session_id=sess.id,
+                    session_version=sess.version,
+                    effective_restrictions={"diet": "veg", "allergens": ["peanut"]},
+                    snapshot_hash="d" * 64,
+                    snapshot_payload={"total_paise": 18000},
+                    total_paise=18000,
+                    expires_at=now + timedelta(minutes=5),
+                )
             )
-        )
-        db.commit()
+            db.commit()
 
-        # Invalid: session_id set without session_version
-        db.add(
-            OrderConfirmation(
-                confirmation_token="tok_half_1",
-                user_id=user.id,
-                cart_id=cart.id,
-                cart_version=1,
-                profile_version=1,
-                session_id=sess.id,
-                session_version=None,
-                effective_restrictions={},
-                snapshot_hash="e" * 64,
-                snapshot_payload={},
-                total_paise=18000,
-                expires_at=now + timedelta(minutes=5),
+            # Invalid: session_id set without session_version
+            db.add(
+                OrderConfirmation(
+                    confirmation_token="tok_half_1",
+                    user_id=user.id,
+                    cart_id=cart.id,
+                    cart_version=1,
+                    profile_version=1,
+                    session_id=sess.id,
+                    session_version=None,
+                    effective_restrictions={},
+                    snapshot_hash="e" * 64,
+                    snapshot_payload={},
+                    total_paise=18000,
+                    expires_at=now + timedelta(minutes=5),
+                )
             )
-        )
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
 
-        # Invalid: session_version set without session_id
-        db.add(
-            OrderConfirmation(
-                confirmation_token="tok_half_2",
-                user_id=user.id,
-                cart_id=cart.id,
-                cart_version=1,
-                profile_version=1,
-                session_id=None,
-                session_version=2,
-                effective_restrictions={},
-                snapshot_hash="f" * 64,
-                snapshot_payload={},
-                total_paise=18000,
-                expires_at=now + timedelta(minutes=5),
+            # Invalid: session_version set without session_id
+            db.add(
+                OrderConfirmation(
+                    confirmation_token="tok_half_2",
+                    user_id=user.id,
+                    cart_id=cart.id,
+                    cart_version=1,
+                    profile_version=1,
+                    session_id=None,
+                    session_version=2,
+                    effective_restrictions={},
+                    snapshot_hash="f" * 64,
+                    snapshot_payload={},
+                    total_paise=18000,
+                    expires_at=now + timedelta(minutes=5),
+                )
             )
-        )
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
 
 
 def test_postgres_check_unique_cascade_and_restrict_constraints() -> None:
     """Verify CHECK, UNIQUE, ON DELETE CASCADE, and ON DELETE RESTRICT in PostgreSQL."""
     now = datetime.now(timezone.utc)
     with _isolated_schema(engine) as (conn, _schema):
-        db = Session(bind=conn)
-        user, restaurant, dish, cart = _seed_base_entities(db)
-        db.commit()
+        with Session(bind=conn) as db:
+            user, restaurant, dish, cart = _seed_base_entities(db)
+            db.commit()
 
-        # CHECK constraint: invalid CartItem quantity <= 0
-        db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=0))
-        with pytest.raises(IntegrityError):
+            # CHECK constraint: invalid CartItem quantity <= 0
+            db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=0))
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
+
+            # CHECK constraint: invalid UserProfile diet
+            bad_diet_user = User(email="diet_check@example.com", password_hash="x")
+            db.add(bad_diet_user)
             db.flush()
-        db.rollback()
+            db.add(UserProfile(user_id=bad_diet_user.id, diet="keto"))
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
 
-        # CHECK constraint: invalid UserProfile diet
-        bad_diet_user = User(email="diet_check@example.com", password_hash="x")
-        db.add(bad_diet_user)
-        db.flush()
-        db.add(UserProfile(user_id=bad_diet_user.id, diet="keto"))
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
+            # UNIQUE(cart_id, dish_id)
+            db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=1))
+            db.commit()
+            db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=2))
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
 
-        # UNIQUE(cart_id, dish_id)
-        db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=1))
-        db.commit()
-        db.add(CartItem(cart_id=cart.id, dish_id=dish.id, quantity=2))
-        with pytest.raises(IntegrityError):
-            db.flush()
-        db.rollback()
+            # ON DELETE RESTRICT: Restaurant referenced by Cart/Dish cannot be deleted
+            with pytest.raises(IntegrityError):
+                db.execute(text("DELETE FROM restaurants WHERE id = :rid"), {"rid": restaurant.id})
+            db.rollback()
 
-        # ON DELETE RESTRICT: Restaurant referenced by Cart/Dish cannot be deleted
-        with pytest.raises(IntegrityError):
-            db.execute(text("DELETE FROM restaurants WHERE id = :rid"), {"rid": restaurant.id})
-        db.rollback()
-
-        # Confirmation + Order + UNIQUE(orders.confirmation_id)
-        conf = OrderConfirmation(
-            confirmation_token="tok_order_1",
-            user_id=user.id,
-            cart_id=cart.id,
-            cart_version=1,
-            profile_version=1,
-            effective_restrictions={"diet": "veg"},
-            snapshot_hash="1" * 64,
-            snapshot_payload={"total_paise": 18000},
-            total_paise=18000,
-            expires_at=now + timedelta(minutes=5),
-        )
-        db.add(conf)
-        db.flush()
-
-        order = Order(
-            id="ORD-0001",
-            user_id=user.id,
-            restaurant_id=restaurant.id,
-            confirmation_id=conf.id,
-            status="PLACED",
-            total_paise=18000,
-            delivery_address="MG Road, Bengaluru",
-            delivery_lat=12.9716,
-            delivery_lng=77.5946,
-            eta_minutes=25,
-        )
-        db.add(order)
-        db.flush()
-        db.add(
-            OrderItem(
-                order_id=order.id,
-                dish_id=dish.id,
-                dish_name_snapshot=dish.name,
-                unit_price_paise=dish.price_paise,
-                quantity=1,
+            # Confirmation + Order + UNIQUE(orders.confirmation_id)
+            conf = OrderConfirmation(
+                confirmation_token="tok_order_1",
+                user_id=user.id,
+                cart_id=cart.id,
+                cart_version=1,
+                profile_version=1,
+                effective_restrictions={"diet": "veg"},
+                snapshot_hash="1" * 64,
+                snapshot_payload={"total_paise": 18000},
+                total_paise=18000,
+                expires_at=now + timedelta(minutes=5),
             )
-        )
-        db.commit()
+            db.add(conf)
+            db.flush()
 
-        # Duplicate orders.confirmation_id rejected
-        db.add(
-            Order(
-                id="ORD-0002",
+            order = Order(
+                id="ORD-0001",
                 user_id=user.id,
                 restaurant_id=restaurant.id,
                 confirmation_id=conf.id,
@@ -611,41 +584,68 @@ def test_postgres_check_unique_cascade_and_restrict_constraints() -> None:
                 delivery_lng=77.5946,
                 eta_minutes=25,
             )
-        )
-        with pytest.raises(IntegrityError):
+            db.add(order)
             db.flush()
-        db.rollback()
+            db.add(
+                OrderItem(
+                    order_id=order.id,
+                    dish_id=dish.id,
+                    dish_name_snapshot=dish.name,
+                    unit_price_paise=dish.price_paise,
+                    quantity=1,
+                )
+            )
+            db.commit()
 
-        # ON DELETE RESTRICT: User with historical order cannot be deleted
-        with pytest.raises(IntegrityError):
-            db.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": user.id})
-        db.rollback()
+            # Duplicate orders.confirmation_id rejected
+            db.add(
+                Order(
+                    id="ORD-0002",
+                    user_id=user.id,
+                    restaurant_id=restaurant.id,
+                    confirmation_id=conf.id,
+                    status="PLACED",
+                    total_paise=18000,
+                    delivery_address="MG Road, Bengaluru",
+                    delivery_lat=12.9716,
+                    delivery_lng=77.5946,
+                    eta_minutes=25,
+                )
+            )
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
 
-        # ON DELETE CASCADE: Order -> OrderItem
-        order_id = order.id
-        db.execute(text("DELETE FROM orders WHERE id = :oid"), {"oid": order_id})
-        db.commit()
-        remaining_order_items = db.execute(
-            text("SELECT count(*) FROM order_items WHERE order_id = :oid"),
-            {"oid": order_id},
-        ).scalar()
-        assert remaining_order_items == 0
+            # ON DELETE RESTRICT: User with historical order cannot be deleted
+            with pytest.raises(IntegrityError):
+                db.execute(text("DELETE FROM users WHERE id = :uid"), {"uid": user.id})
+            db.rollback()
 
-        # ON DELETE CASCADE: Cart -> CartItem (using a cart without confirmations)
-        cascade_user = User(email="cascade_cart@example.com", password_hash="x")
-        db.add(cascade_user)
-        db.flush()
-        cascade_cart = Cart(user_id=cascade_user.id, restaurant_id=restaurant.id)
-        db.add(cascade_cart)
-        db.flush()
-        db.add(CartItem(cart_id=cascade_cart.id, dish_id=dish.id, quantity=2))
-        db.commit()
+            # ON DELETE CASCADE: Order -> OrderItem
+            order_id = order.id
+            db.execute(text("DELETE FROM orders WHERE id = :oid"), {"oid": order_id})
+            db.commit()
+            remaining_order_items = db.execute(
+                text("SELECT count(*) FROM order_items WHERE order_id = :oid"),
+                {"oid": order_id},
+            ).scalar()
+            assert remaining_order_items == 0
 
-        cascade_cart_id = cascade_cart.id
-        db.execute(text("DELETE FROM carts WHERE id = :cid"), {"cid": cascade_cart_id})
-        db.commit()
-        remaining_cart_items = db.execute(
-            text("SELECT count(*) FROM cart_items WHERE cart_id = :cid"),
-            {"cid": cascade_cart_id},
-        ).scalar()
-        assert remaining_cart_items == 0
+            # ON DELETE CASCADE: Cart -> CartItem (using a cart without confirmations)
+            cascade_user = User(email="cascade_cart@example.com", password_hash="x")
+            db.add(cascade_user)
+            db.flush()
+            cascade_cart = Cart(user_id=cascade_user.id, restaurant_id=restaurant.id)
+            db.add(cascade_cart)
+            db.flush()
+            db.add(CartItem(cart_id=cascade_cart.id, dish_id=dish.id, quantity=2))
+            db.commit()
+
+            cascade_cart_id = cascade_cart.id
+            db.execute(text("DELETE FROM carts WHERE id = :cid"), {"cid": cascade_cart_id})
+            db.commit()
+            remaining_cart_items = db.execute(
+                text("SELECT count(*) FROM cart_items WHERE cart_id = :cid"),
+                {"cid": cascade_cart_id},
+            ).scalar()
+            assert remaining_cart_items == 0
