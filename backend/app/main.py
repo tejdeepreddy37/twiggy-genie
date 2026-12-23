@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routers import auth as auth_router
+from app.api.routers import eval as eval_router
 from app.api.routers import profile as profile_router
 from app.config import get_settings
 from app.db.session import check_db_connection
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
     _register_exception_handlers(application)
     application.include_router(auth_router.router)
     application.include_router(profile_router.router)
+    application.include_router(eval_router.router)
 
     @application.get("/health", tags=["health"])
     def health_check() -> JSONResponse:

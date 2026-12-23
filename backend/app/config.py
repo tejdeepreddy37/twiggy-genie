@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     jwt_algorithm: Literal["HS256"] = "HS256"
     access_token_expire_minutes: int = Field(default=60, ge=1, le=1440)
     eval_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
+    enable_eval_endpoints: bool = Field(
+        default=False,
+        description="Enable POST /api/eval/token (must be False in non-eval production).",
+    )
+    eval_rate_limit_per_minute: int = Field(
+        default=60,
+        ge=1,
+        le=10000,
+        description="Per-process rate limit for POST /api/eval/token requests per client IP.",
+    )
 
 
 @lru_cache(maxsize=1)

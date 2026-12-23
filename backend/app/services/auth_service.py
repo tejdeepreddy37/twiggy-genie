@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -26,7 +27,8 @@ from app.schemas.auth import (
     SignupRequest,
     UserOut,
 )
-from app.services.eta_service import EtaService
+from app.schemas.eval import EvalTokenRequest, EvalTokenResponse
+from app.services.eta_service import CITY_CENTER_COORDS, EtaService
 from app.services.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -432,3 +434,51 @@ class AuthService:
             db.flush()
 
         return self._profile_to_out(profile)
+
+    def issue_eval_token(
+        self,
+        db: Session,
+        request: EvalTokenRequest,
+        *,
+        now: datetime | None = None,
+    ) -> EvalTokenResponse:
+        """Create a fresh isolated evaluator user/profile and issue a scope='eval' JWT."""
+        clean_city = request.city.strip()
+        if not clean_city or clean_city.lower() not in CITY_CENTER_COORDS:
+            raise ValidationDomainError(
+                f"Unsupported evaluation city: {request.city!r}",
+                code="INVALID_CITY",
+            )
+        canonical_city = clean_city.title()
+        allergens = list(self._guardrail.validate_allergens(request.allergens))
+        budget_paise = request.budget * 100 if request.budget is not None else None
+
+        eval_email = f"eval-{uuid.uuid4().hex}@eval.twiggy-genie.local"
+        password_hash = self.hash_password(secrets.token_urlsafe(32))
+
+        user = User(
+            email=eval_email,
+            password_hash=password_hash,
+        )
+        db.add(user)
+        db.flush()
+
+        profile = UserProfile(
+            user_id=user.id,
+            diet=request.diet.value,
+            allergens=allergens,
+            default_budget_paise=budget_paise,
+            default_city=canonical_city,
+            version=1,
+        )
+        db.add(profile)
+        db.flush()
+
+        settings = self._get_settings()
+        token, _ = self.issue_access_token(
+            user.id,
+            scope="eval",
+            ttl_minutes=settings.eval_token_expire_minutes,
+            now=now,
+        )
+        return EvalTokenResponse(token=token)
