@@ -43,3 +43,10 @@ class ConflictError(DomainError):
 
     def __init__(self, message: str, *, code: str = "CONFLICT") -> None:
         super().__init__(message, code=code)
+
+
+class AuthenticationError(DomainError):
+    """Raised when credentials or bearer tokens are missing, invalid, or expired."""
+
+    def __init__(self, message: str, *, code: str = "UNAUTHORIZED") -> None:
+        super().__init__(message, code=code)

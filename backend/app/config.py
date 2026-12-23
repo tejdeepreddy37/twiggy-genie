@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     db_max_overflow: int = 10
     db_echo: bool = False
 
+    # Stateless JWT authentication
+    jwt_secret_key: str | None = Field(
+        default=None,
+        description="Signing secret for stateless JWT access tokens (min 32 characters).",
+    )
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    access_token_expire_minutes: int = Field(default=60, ge=1, le=1440)
+    eval_token_expire_minutes: int = Field(default=30, ge=1, le=1440)
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
