@@ -61,3 +61,12 @@ class CancelOrderResponse(BaseModel):
     refunded_paise: StrictInt = Field(ge=0)
     simulated_order_total_paise: StrictInt = Field(ge=0)
     reason: str | None = None
+
+
+class OrderListResponse(BaseModel):
+    """Paginated/wrapped list of orders belonging to the authenticated user."""
+
+    model_config = ConfigDict(frozen=True)
+
+    items: list[OrderOut]
+    total: StrictInt = Field(ge=0)

@@ -1,0 +1,409 @@
+import { CommonModule } from '@angular/common';
+import { Component, EventEmitter, OnInit, Output, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom } from 'rxjs';
+import { ApiClientService } from '../../core/api/api-client.service';
+import {
+  ChatResponse,
+  ChatToolActionOut,
+  ConversationMessageOut,
+  OrderPreviewResponse,
+} from '../../core/models/api.models';
+import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
+import { AppStateService } from '../../shared/state/app-state.service';
+
+interface DisplayTurnTrace {
+  userMessageId: string;
+  toolActions: ChatToolActionOut[];
+  usage: { input_tokens: number; output_tokens: number };
+  deduplicated: boolean;
+}
+
+@Component({
+  selector: 'app-genie-chat',
+  standalone: true,
+  imports: [CommonModule, FormsModule, PaiseToRupeesPipe],
+  template: `
+    <div class="chat-shell card">
+      <div class="chat-header">
+        <div>
+          <h2 style="margin:0;font-size:1.15rem;">Twiggy Genie Assistant</h2>
+          <p class="muted" style="margin:0.15rem 0 0;font-size:0.83rem;">
+            Every recommendation, cart update, and preview is backed by MCP tool execution & server guardrails.
+          </p>
+        </div>
+        <div class="session-controls">
+          <select
+            class="select"
+            style="max-width:210px;"
+            [ngModel]="state.activeSessionId() || ''"
+            (ngModelChange)="selectSession($event)"
+            aria-label="Conversation Sessions"
+          >
+            <option value="">Start / Auto-create session</option>
+            @for (s of state.conversations(); track s.id) {
+              <option [value]="s.id">
+                Session {{ s.id.slice(0, 8) }} ({{ s.message_count }} msgs)
+              </option>
+            }
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" (click)="startNewSession()">
+            New Chat
+          </button>
+        </div>
+      </div>
+
+      <div class="quick-prompts">
+        @for (prompt of quickPrompts; track prompt) {
+          <button type="button" class="chip-btn" (click)="draft = prompt">{{ prompt }}</button>
+        }
+      </div>
+
+      <div class="messages-pane" aria-live="polite">
+        @if (loadingHistory()) {
+          <p class="muted">Loading conversation history...</p>
+        } @else if (!messages().length) {
+          <div class="empty-chat">
+            <strong>Ask Genie what you're craving.</strong>
+            <p class="muted" style="margin:0.35rem 0 0;font-size:0.88rem;">
+              Try: "Search vegetarian restaurants in Bengaluru" or ask Genie to swap dishes or check your cart.
+            </p>
+          </div>
+        } @else {
+          @for (msg of messages(); track msg.id) {
+            <div class="msg-bubble" [class.msg-user]="msg.role === 'user'" [class.msg-assistant]="msg.role === 'assistant'">
+              <div class="msg-meta">
+                <strong>{{ msg.role === 'user' ? 'You' : 'Twiggy Genie' }}</strong>
+                <span>#{{ msg.sequence_no }}</span>
+              </div>
+              <div style="white-space:pre-wrap;">{{ msg.content }}</div>
+            </div>
+          }
+        }
+
+        @if (sending()) {
+          <div class="msg-bubble msg-assistant">
+            <span class="muted">Genie is verifying constraints & running tools...</span>
+          </div>
+        }
+      </div>
+
+      @if (latestTrace(); as trace) {
+        <details class="trace-box" open>
+          <summary>
+            Visible Tool-Call Trace ({{ trace.toolActions.length }} call(s)) · tokens
+            {{ trace.usage.input_tokens }}/{{ trace.usage.output_tokens }}
+            @if (trace.deduplicated) {
+              · <span class="badge badge-neutral">Deduplicated Retry</span>
+            }
+          </summary>
+          @if (!trace.toolActions.length) {
+            <div class="muted" style="font-size:0.83rem;margin-top:0.4rem;">
+              No backend tools invoked on this turn.
+            </div>
+          } @else {
+            <div class="trace-list">
+              @for (action of trace.toolActions; track $index) {
+                <div class="trace-item">
+                  <span class="badge" [class.badge-veg]="action.status === 'ok'" [class.badge-nonveg]="action.status === 'error'">
+                    {{ action.tool_name }} ({{ action.status }})
+                  </span>
+                  <span class="muted" style="font-size:0.83rem;">{{ action.summary }}</span>
+                </div>
+              }
+            </div>
+          }
+        </details>
+      }
+
+      @if (state.pendingPreview(); as preview) {
+        <div class="preview-card">
+          <div>
+            <strong>Order Preview Ready: {{ preview.total_paise | paiseToRupees }}</strong>
+            <div class="muted" style="font-size:0.82rem;">
+              {{ preview.restaurant.name }} · {{ preview.items.length }} item(s) · ETA
+              {{ preview.eta.eta_minutes }} min
+              @if (preview.requires_high_value_ack) {
+                · Requires High-Value Re-Confirmation
+              }
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            (click)="openPreviewModal.emit(preview)"
+          >
+            Review & Confirm
+          </button>
+        </div>
+      }
+
+      @if (errorMsg()) {
+        <div class="banner-error retry-bar">
+          <span>{{ errorMsg() }}</span>
+          @if (failedDraft()) {
+            <button type="button" class="btn btn-secondary btn-sm" (click)="retryLastFailed()">
+              Retry Safely (Same Message ID)
+            </button>
+          }
+        </div>
+      }
+
+      <form (ngSubmit)="send()" class="composer">
+        <input
+          class="input"
+          type="text"
+          name="draft"
+          [(ngModel)]="draft"
+          placeholder="Ask Twiggy Genie (e.g. Find South Indian restaurants, swap dishes, preview order)..."
+          [disabled]="sending()"
+        />
+        <button type="submit" class="btn btn-primary" [disabled]="sending() || !draft.trim()">
+          {{ sending() ? 'Sending...' : 'Send' }}
+        </button>
+      </form>
+    </div>
+  `,
+  styles: [
+    `
+      .chat-shell {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+      .chat-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+      .session-controls {
+        display: flex;
+        gap: 0.45rem;
+        align-items: center;
+      }
+      .quick-prompts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
+      .chip-btn {
+        border: 1px solid var(--border);
+        background: var(--surface-muted);
+        border-radius: 999px;
+        padding: 0.25rem 0.65rem;
+        font-size: 0.78rem;
+        cursor: pointer;
+      }
+      .messages-pane {
+        min-height: 280px;
+        max-height: 420px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+        padding: 0.75rem;
+        background: var(--bg);
+        border-radius: 12px;
+        border: 1px solid var(--border);
+      }
+      .empty-chat {
+        margin: auto;
+        text-align: center;
+        max-width: 420px;
+      }
+      .msg-bubble {
+        padding: 0.6rem 0.8rem;
+        border-radius: 12px;
+        max-width: 85%;
+      }
+      .msg-user {
+        align-self: flex-end;
+        background: var(--accent-soft);
+        border: 1px solid #fed7aa;
+      }
+      .msg-assistant {
+        align-self: flex-start;
+        background: var(--surface);
+        border: 1px solid var(--border);
+      }
+      .msg-meta {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        font-size: 0.74rem;
+        color: var(--ink-muted);
+        margin-bottom: 0.2rem;
+      }
+      .trace-box {
+        background: var(--surface-muted);
+        border-radius: 10px;
+        padding: 0.55rem 0.75rem;
+        font-size: 0.85rem;
+      }
+      .trace-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        margin-top: 0.5rem;
+      }
+      .trace-item {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+      .preview-card {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.7rem 0.85rem;
+        border-radius: 10px;
+        background: var(--veg-soft);
+        border: 1px solid #bbf7d0;
+      }
+      .retry-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+      .composer {
+        display: flex;
+        gap: 0.5rem;
+      }
+    `,
+  ],
+})
+export class GenieChatComponent implements OnInit {
+  private readonly api = inject(ApiClientService);
+  readonly state = inject(AppStateService);
+
+  @Output() openPreviewModal = new EventEmitter<OrderPreviewResponse>();
+
+  readonly messages = signal<ConversationMessageOut[]>([]);
+  readonly latestTrace = signal<DisplayTurnTrace | null>(null);
+  readonly loadingHistory = signal(false);
+  readonly sending = signal(false);
+  readonly errorMsg = signal<string | null>(null);
+  readonly failedDraft = signal<{ text: string; clientMessageId: string } | null>(null);
+
+  readonly quickPrompts = [
+    'Search vegetarian South Indian restaurants',
+    'Order something spicy under 300',
+    'Check my current cart',
+  ];
+
+  draft = '';
+
+  async ngOnInit(): Promise<void> {
+    const active = this.state.activeSessionId();
+    if (active) {
+      await this.loadSession(active);
+    }
+  }
+
+  async selectSession(sessionId: string): Promise<void> {
+    this.state.pendingPreview.set(null);
+    if (!sessionId) {
+      this.state.activeSessionId.set(null);
+      this.messages.set([]);
+      this.latestTrace.set(null);
+      return;
+    }
+    await this.loadSession(sessionId);
+  }
+
+  async startNewSession(): Promise<void> {
+    this.errorMsg.set(null);
+    this.state.pendingPreview.set(null);
+    try {
+      const created = await firstValueFrom(this.api.createConversation());
+      await this.state.refreshConversations();
+      this.state.activeSessionId.set(created.id);
+      this.messages.set([]);
+      this.latestTrace.set(null);
+    } catch (err) {
+      this.errorMsg.set(this.state.extractError(err));
+    }
+  }
+
+  async loadSession(sessionId: string): Promise<void> {
+    this.loadingHistory.set(true);
+    this.errorMsg.set(null);
+    try {
+      const detail = await firstValueFrom(this.api.getConversation(sessionId, 50, 0));
+      this.state.activeSessionId.set(detail.session.id);
+      this.messages.set(detail.messages);
+    } catch (err) {
+      this.errorMsg.set(this.state.extractError(err));
+    } finally {
+      this.loadingHistory.set(false);
+    }
+  }
+
+  private generateClientMsgId(): string {
+    return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `chat-${crypto.randomUUID()}`
+      : `chat-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  async send(): Promise<void> {
+    const text = this.draft.trim();
+    if (!text || this.sending()) return;
+    const clientMsgId = this.generateClientMsgId();
+    await this.dispatchMessage(text, clientMsgId);
+  }
+
+  async retryLastFailed(): Promise<void> {
+    const failed = this.failedDraft();
+    if (!failed || this.sending()) return;
+    await this.dispatchMessage(failed.text, failed.clientMessageId);
+  }
+
+  private async dispatchMessage(text: string, clientMsgId: string): Promise<void> {
+    this.sending.set(true);
+    this.errorMsg.set(null);
+    try {
+      const res: ChatResponse = await firstValueFrom(
+        this.api.sendChatMessage({
+          session_id: this.state.activeSessionId(),
+          message: text,
+          client_message_id: clientMsgId,
+        }),
+      );
+      this.draft = '';
+      this.failedDraft.set(null);
+      const orderPlacedInTurn = res.tool_actions.some(
+        (action) => action.tool_name === 'place_order' && action.status === 'ok',
+      );
+      if (res.cart) {
+        this.state.applyCartUpdate(res.cart, { preservePreview: Boolean(res.preview) });
+      } else {
+        await this.state.refreshCart({ preservePreview: Boolean(res.preview) });
+      }
+      if (res.preview) {
+        this.state.pendingPreview.set(res.preview);
+      } else if (orderPlacedInTurn) {
+        this.state.pendingPreview.set(null);
+      }
+      this.latestTrace.set({
+        userMessageId: res.user_message_id,
+        toolActions: res.tool_actions,
+        usage: res.usage,
+        deduplicated: res.deduplicated,
+      });
+      await this.state.refreshConversations();
+      this.state.activeSessionId.set(res.session_id);
+      await Promise.all([this.loadSession(res.session_id), this.state.refreshOrders()]);
+    } catch (err) {
+      this.failedDraft.set({ text, clientMessageId: clientMsgId });
+      this.errorMsg.set(this.state.extractError(err));
+    } finally {
+      this.sending.set(false);
+    }
+  }
+}

@@ -18,12 +18,14 @@ dependencies = [
     "psycopg[binary]>=3.2.0,<4.0.0",
     "argon2-cffi>=23.1.0,<26.0.0",
     "PyJWT>=2.10.0,<3.0.0",
+    "google-genai>=1.0.0,<2.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.4.2,<9.0.0",
     "httpx>=0.27.0,<1.0.0",
+    "mcp>=1.0.0,<2.0.0",
 ]
 
 [tool.setuptools.packages.find]
@@ -33,3 +35,6 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "dataset: tests requiring the local competition dataset under data/extracted/twiggy_genie_v1",
+]

@@ -26,6 +26,7 @@ from app.db.models import (
 from app.schemas.order import (
     CancelOrderResponse,
     OrderItemOut,
+    OrderListResponse,
     OrderOut,
     PlaceOrderRequest,
 )
@@ -688,3 +689,107 @@ class OrderService:
             simulated_order_total_paise=order.total_paise,
             reason=f"Order cannot be cancelled in state {simulated.value}",
         )
+
+    def list_orders(
+        self,
+        db: Session,
+        user_id: uuid.UUID,
+        *,
+        now: datetime | None = None,
+    ) -> OrderListResponse:
+        """List all orders owned by the authenticated user with monotonic status simulation."""
+        current_time = self._normalize_utc(now)
+
+        # 0. Non-locking user-scoped discovery for global lock order
+        discovered = db.execute(
+            select(Order.id, Order.confirmation_id)
+            .where(Order.user_id == user_id)
+            .order_by(Order.created_at.desc(), Order.id.desc())
+        ).all()
+        if not discovered:
+            return OrderListResponse(items=[], total=0)
+
+        conf_ids = sorted({row.confirmation_id for row in discovered})
+        discovered_order_ids = [row.id for row in discovered]
+
+        # 1. Lock OrderConfirmations (FOR SHARE) in sorted order before Orders
+        confirmations = {
+            c.id: c
+            for c in db.scalars(
+                select(OrderConfirmation)
+                .where(
+                    OrderConfirmation.id.in_(conf_ids),
+                    OrderConfirmation.user_id == user_id,
+                )
+                .order_by(OrderConfirmation.id)
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        }
+
+        # 2. Lock Orders (FOR UPDATE) in deterministic order
+        orders = list(
+            db.scalars(
+                select(Order)
+                .where(
+                    Order.id.in_(discovered_order_ids),
+                    Order.user_id == user_id,
+                )
+                .order_by(Order.created_at.desc(), Order.id.desc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        if not orders:
+            return OrderListResponse(items=[], total=0)
+
+        order_ids = [o.id for o in orders]
+        all_items = list(
+            db.scalars(
+                select(OrderItem)
+                .where(OrderItem.order_id.in_(order_ids))
+                .order_by(OrderItem.order_id, OrderItem.dish_id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        items_by_order: dict[str, list[OrderItem]] = {}
+        for item in all_items:
+            items_by_order.setdefault(item.order_id, []).append(item)
+
+        out_items: list[OrderOut] = []
+        status_updated = False
+        for order in orders:
+            confirmation = confirmations.get(order.confirmation_id)
+            if confirmation is None:
+                raise NotFoundError(
+                    "Order confirmation not found",
+                    code="CONFIRMATION_NOT_FOUND",
+                )
+            operational = confirmation.snapshot_payload["operational"]
+            prep_minutes = int(operational["prep_minutes"])
+            restaurant_name = str(operational["restaurant_name"])
+            persisted = OrderStatus(order.status)
+            simulated = self._simulate_status(
+                persisted,
+                order.created_at,
+                prep_minutes,
+                order.eta_minutes,
+                current_time,
+            )
+            if simulated != persisted:
+                order.status = simulated.value
+                order.updated_at = current_time
+                status_updated = True
+            out_items.append(
+                self._build_order_out(
+                    order,
+                    restaurant_name,
+                    prep_minutes,
+                    items_by_order.get(order.id, []),
+                )
+            )
+
+        if status_updated:
+            db.flush()
+
+        return OrderListResponse(items=out_items, total=len(out_items))

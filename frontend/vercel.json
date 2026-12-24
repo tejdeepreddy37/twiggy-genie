@@ -1,0 +1,35 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "NG_CLI_ANALYTICS=false npm run build",
+  "outputDirectory": "dist/frontend/browser",
+  "rewrites": [
+    {
+      "source": "/auth/:path*",
+      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/auth/:path*"
+    },
+    {
+      "source": "/profile",
+      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/profile"
+    },
+    {
+      "source": "/health",
+      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/health"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/api/:path*"
+    },
+    {
+      "source": "/mcp",
+      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/mcp"
+    },
+    {
+      "source": "/mcp/:path*",
+      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/mcp/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

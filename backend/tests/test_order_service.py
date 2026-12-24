@@ -834,3 +834,58 @@ def test_cancel_order_allowed_rejected_and_concurrent() -> None:
         assert s_c == OrderStatus.CANCELLED
         assert s_t in (OrderStatus.ACCEPTED, OrderStatus.CANCELLED)
         assert ord_svc.track_order(db, u1, o3.id, now=t0 + timedelta(minutes=60)).status == OrderStatus.CANCELLED
+
+
+def test_concurrent_list_orders_vs_track_order_no_deadlock() -> None:
+    cart_svc = CartService()
+    prev_svc = OrderConfirmationService()
+    ord_svc = OrderService()
+    t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+    with _isolated_order_schema(engine) as (schema_name, db):
+        ids = _seed_order_data(db)
+        u1 = ids["u1"]
+
+        order_ids: list[str] = []
+        for _ in range(2):
+            cart_svc.add_to_cart(db, u1, "D0001", 1)
+            db.commit()
+            prev = prev_svc.preview_order(db, u1, now=t0)
+            out = ord_svc.place_order(
+                db, u1, PlaceOrderRequest(confirmation_token=prev.confirmation_token), now=t0
+            )
+            db.commit()
+            order_ids.append(out.id)
+
+        barrier = threading.Barrier(2)
+
+        def run_list() -> int:
+            with engine.connect() as conn:
+                conn.execute(text(f'SET search_path TO "{schema_name}"'))
+                conn.commit()
+                with Session(bind=conn) as thread_db:
+                    barrier.wait(timeout=5)
+                    with thread_db.begin():
+                        return ord_svc.list_orders(
+                            thread_db, u1, now=t0 + timedelta(minutes=2)
+                        ).total
+
+        def run_track() -> OrderStatus:
+            with engine.connect() as conn:
+                conn.execute(text(f'SET search_path TO "{schema_name}"'))
+                conn.commit()
+                with Session(bind=conn) as thread_db:
+                    barrier.wait(timeout=5)
+                    with thread_db.begin():
+                        return ord_svc.track_order(
+                            thread_db, u1, order_ids[1], now=t0 + timedelta(minutes=2)
+                        ).status
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_l = pool.submit(run_list)
+            f_t = pool.submit(run_track)
+            total = f_l.result(timeout=10)
+            status_tracked = f_t.result(timeout=10)
+
+        assert total == 2
+        assert status_tracked == OrderStatus.ACCEPTED

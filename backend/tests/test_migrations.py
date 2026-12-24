@@ -15,7 +15,7 @@ from app.db.session import engine
 
 ALLOWED_TEST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 REQUIRED_TEST_DATABASE = "twiggy_genie_test"
-EXPECTED_REVISION = "7d23e10e6e5e"
+EXPECTED_REVISION = "1767e266bcdf"
 EXPECTED_TABLES = {
     "users",
     "user_profiles",
@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "carts",
     "cart_items",
     "conversation_sessions",
+    "conversation_messages",
     "order_confirmations",
     "orders",
     "order_items",

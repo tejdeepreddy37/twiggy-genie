@@ -27,6 +27,8 @@ from app.services.guardrail_service import GuardrailService
 ALLOWED_TEST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 REQUIRED_TEST_DATABASE = "twiggy_genie_test"
 
+pytestmark = pytest.mark.dataset
+
 
 @contextmanager
 def _seeded_isolated_schema(

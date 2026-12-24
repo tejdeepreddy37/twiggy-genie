@@ -29,7 +29,9 @@ def register(
     auth_service: AuthService = Depends(get_auth_service),
 ) -> AuthTokenResponse:
     """Register a new user and profile atomically and issue a stateless JWT."""
-    return auth_service.signup(db, payload)
+    result = auth_service.signup(db, payload)
+    db.commit()
+    return result
 
 
 @router.post(

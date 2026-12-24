@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+!.env.example
+*.zip
+backend/.venv
+backend/.pytest_cache
+backend/__pycache__
+**/__pycache__
+*.py[cod]
+frontend/node_modules
+frontend/.angular
+frontend/dist
+evals/results
+.DS_Store

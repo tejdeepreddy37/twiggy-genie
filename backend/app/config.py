@@ -29,6 +29,18 @@ class Settings(BaseSettings):
     db_pool_size: int = 5
     db_max_overflow: int = 10
     db_echo: bool = False
+    db_lock_timeout_ms: int = Field(
+        default=5000,
+        ge=100,
+        le=60000,
+        description="PostgreSQL lock_timeout in milliseconds.",
+    )
+    db_statement_timeout_ms: int = Field(
+        default=15000,
+        ge=500,
+        le=120000,
+        description="PostgreSQL statement_timeout in milliseconds.",
+    )
 
     # Stateless JWT authentication
     jwt_secret_key: str | None = Field(
@@ -48,6 +60,57 @@ class Settings(BaseSettings):
         le=10000,
         description="Per-process rate limit for POST /api/eval/token requests per client IP.",
     )
+
+    # AI / LLM provider foundation (model ID kept configurable pending M4.3)
+    ai_provider: Literal["mock", "gemini"] = "mock"
+    gemini_api_key: str | None = Field(
+        default=None,
+        description="Gemini API key loaded strictly from environment.",
+    )
+    gemini_model: str | None = Field(
+        default=None,
+        description="Configurable Gemini model ID.",
+    )
+    ai_request_timeout_seconds: float = Field(default=30.0, gt=0.0, le=120.0)
+    ai_max_input_tokens: int = Field(default=8192, ge=256, le=1048576)
+    ai_max_output_tokens: int = Field(default=2048, ge=64, le=65536)
+    ai_fallback_to_mock: bool = Field(
+        default=False,
+        description="Explicit opt-in only: allow fallback to MockLLMProvider when Gemini fails.",
+    )
+
+
+_PLACEHOLDER_JWT = "replace_with_random_32_byte_hex_secret"
+_PLACEHOLDER_GEMINI = "replace_with_your_gemini_api_key"
+
+
+def validate_startup_settings(settings: Settings) -> None:
+    """Validate mandatory Gemini and production security settings without breaking dev mock runs."""
+    if settings.ai_provider == "gemini":
+        api_key = (settings.gemini_api_key or "").strip()
+        model_id = (settings.gemini_model or "").strip()
+        if not api_key or api_key == _PLACEHOLDER_GEMINI:
+            raise RuntimeError(
+                "Gemini startup requires a valid GEMINI_API_KEY"
+            )
+        if not model_id:
+            raise RuntimeError(
+                "Gemini startup requires GEMINI_MODEL to be configured"
+            )
+
+    if settings.environment != "production":
+        return
+
+    jwt_secret = settings.jwt_secret_key or ""
+    if len(jwt_secret) < 32 or jwt_secret == _PLACEHOLDER_JWT:
+        raise RuntimeError(
+            "Production startup requires a non-placeholder JWT_SECRET_KEY (>= 32 chars)"
+        )
+
+    if not settings.cors_origins or any(origin.strip() == "*" for origin in settings.cors_origins):
+        raise RuntimeError(
+            "Production startup requires explicit non-wildcard CORS_ORIGINS"
+        )
 
 
 @lru_cache(maxsize=1)

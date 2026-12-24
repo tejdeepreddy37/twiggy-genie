@@ -66,6 +66,7 @@ def _isolated_seed_schema(
                     raise
 
 
+@pytest.mark.dataset
 def test_seed_catalog_imports_full_dataset_and_is_idempotent() -> None:
     """Seed imports 120 restaurants and 3,000 dishes accurately and idempotently."""
     with _isolated_seed_schema(engine) as conn:
@@ -108,6 +109,7 @@ def test_seed_catalog_imports_full_dataset_and_is_idempotent() -> None:
             assert all(isinstance(d.allergens, list) and len(d.allergens) > 0 for d in populated)
 
 
+@pytest.mark.dataset
 def test_seed_catalog_rejects_invalid_dataset_before_db_writes(tmp_path: Path) -> None:
     """Validation rejects bad records before touching the database."""
     restaurants_data = json.loads(
@@ -132,6 +134,7 @@ def test_seed_catalog_rejects_invalid_dataset_before_db_writes(tmp_path: Path) -
             assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
+@pytest.mark.dataset
 def test_seed_catalog_rolls_back_on_database_constraint_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -151,6 +154,7 @@ def test_seed_catalog_rolls_back_on_database_constraint_failure(
             assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
+@pytest.mark.dataset
 def test_seed_catalog_rejects_incomplete_counts_and_unsupported_allergens(
     tmp_path: Path,
 ) -> None:
@@ -198,6 +202,7 @@ def test_seed_catalog_rejects_incomplete_counts_and_unsupported_allergens(
             assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
+@pytest.mark.dataset
 def test_seed_catalog_respects_outer_transaction_savepoint() -> None:
     """When called inside an active transaction, seed_catalog uses a savepoint and does not commit."""
     with _isolated_seed_schema(engine) as conn:
@@ -224,6 +229,7 @@ def test_seed_catalog_respects_outer_transaction_savepoint() -> None:
             assert db.scalar(select(func.count()).select_from(Dish)) == 0
 
 
+@pytest.mark.dataset
 def test_seed_catalog_savepoint_rollback_preserves_outer_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

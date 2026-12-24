@@ -1,0 +1,60 @@
+# Production Compose stack (HTTP-only behind an external TLS termination layer).
+# Place an HTTPS reverse proxy / load balancer (e.g., Caddy, Nginx, ALB, or Cloudflare)
+# in front on :443 forwarding X-Forwarded-Proto=https and X-Forwarded-For; do not expose
+# backend :8000 directly to the public internet without TLS termination.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-twiggy_genie}
+      POSTGRES_USER: ${POSTGRES_USER:-twiggy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in environment}
+    volumes:
+      - twiggy_prod_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-twiggy} -d ${POSTGRES_DB:-twiggy_genie}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      PORT: 8000
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in environment}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["https://localhost"]}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set strong 32+ char JWT_SECRET_KEY}
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      ENABLE_EVAL_ENDPOINTS: ${ENABLE_EVAL_ENDPOINTS:-false}
+      EVAL_TOKEN_EXPIRE_MINUTES: ${EVAL_TOKEN_EXPIRE_MINUTES:-30}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in environment}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      AI_REQUEST_TIMEOUT_SECONDS: ${AI_REQUEST_TIMEOUT_SECONDS:-30}
+      AI_MAX_INPUT_TOKENS: ${AI_MAX_INPUT_TOKENS:-8192}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-2048}
+      AI_FALLBACK_TO_MOCK: ${AI_FALLBACK_TO_MOCK:-false}
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+volumes:
+  twiggy_prod_pgdata:

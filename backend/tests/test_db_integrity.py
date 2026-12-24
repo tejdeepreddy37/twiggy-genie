@@ -148,6 +148,7 @@ def _make_confirmation(
 
 
 # A. Self-contained catalog sanity in isolated schema
+@pytest.mark.dataset
 def test_seeded_catalog_sanity_in_isolated_schema() -> None:
     """Seed and verify the full catalog in an isolated schema without relying on public."""
     with _isolated_integrity_schema(engine) as conn:

@@ -38,4 +38,6 @@ def patch_profile(
     auth_service: AuthService = Depends(get_auth_service),
 ) -> ProfileOut:
     """Update the authenticated user's own profile and increment its version."""
-    return auth_service.update_profile(db, current_user.user_id, payload)
+    result = auth_service.update_profile(db, current_user.user_id, payload)
+    db.commit()
+    return result

@@ -130,6 +130,11 @@ def load_and_validate_dataset(
     data_dir: Path,
 ) -> tuple[list[RestaurantSeedRecord], list[DishSeedRecord]]:
     """Load and validate all restaurants and dishes before opening a DB transaction."""
+    if not data_dir.is_dir():
+        raise DatasetValidationError(
+            f"Dataset directory not found: {data_dir}. "
+            "Expected official Twiggy Genie dataset under data/extracted/twiggy_genie_v1/."
+        )
     raw_restaurants = _load_json_list(data_dir / "restaurants.json")
     raw_dishes = _load_json_list(data_dir / "dishes.json")
 

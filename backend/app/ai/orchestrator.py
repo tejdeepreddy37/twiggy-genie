@@ -1,0 +1,261 @@
+"""Model-independent agent orchestrator executing bounded MCP tool-calling turns."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.ai.provider import ChatMessage, LLMProvider, LLMResponse
+from app.ai.safety_policy import (
+    build_system_prompt,
+    extract_restriction_updates_from_message,
+)
+from app.ai.tool_executor import ControlledMCPToolExecutor, get_mcp_tool_definitions
+from app.db.models import OrderConfirmation
+from app.schemas.auth import AuthenticatedUser
+from app.schemas.chat import ConversationMessageOut
+from app.schemas.guardrail import EffectiveRestrictions
+from app.schemas.session import ConversationSessionOut
+from app.services.cart_service import CartService
+from app.services.catalog_service import CatalogService
+from app.services.conversation_service import ChatTurnExecutor, ChatTurnResult
+from app.services.exceptions import DomainError
+from app.services.order_confirmation_service import OrderConfirmationService
+from app.services.order_service import OrderService
+from app.services.session_service import ConversationSessionService
+
+DEFAULT_MAX_ITERATIONS = 10
+DEFAULT_MAX_TOOL_CALLS = 12
+
+
+def _run_coro_sync(coro: Any) -> Any:
+    """Run an async coroutine safely from a sync FastAPI thread or an existing event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+class AgentOrchestrator(ChatTurnExecutor):
+    """Coordinates LLM turns, safety extraction, bounded MCP tool execution, and state."""
+
+    def __init__(
+        self,
+        *,
+        llm_provider: LLMProvider,
+        session_service: ConversationSessionService | None = None,
+        catalog_service: CatalogService | None = None,
+        cart_service: CartService | None = None,
+        confirmation_service: OrderConfirmationService | None = None,
+        order_service: OrderService | None = None,
+        max_iterations: int = DEFAULT_MAX_ITERATIONS,
+        max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
+        request_timeout_seconds: float = 30.0,
+    ) -> None:
+        self._llm = llm_provider
+        self._session_service = session_service or ConversationSessionService()
+        self._catalog_service = catalog_service or CatalogService()
+        self._cart_service = cart_service or CartService()
+        self._confirmation_service = confirmation_service or OrderConfirmationService()
+        self._order_service = order_service or OrderService()
+        self._max_iterations = max(1, max_iterations)
+        self._max_tool_calls = max(1, max_tool_calls)
+        self._timeout = max(0.5, request_timeout_seconds)
+
+    def execute_turn(
+        self,
+        *,
+        db: Session,
+        auth_user: AuthenticatedUser,
+        session: ConversationSessionOut,
+        history: list[ConversationMessageOut],
+        user_message: str,
+        effective_restrictions: EffectiveRestrictions,
+        default_city: str,
+    ) -> ChatTurnResult:
+        """Execute one bounded, guardrail-enforced conversational turn."""
+        safety_extract = extract_restriction_updates_from_message(user_message)
+        active_restrictions = effective_restrictions
+
+        if safety_extract.session_update is not None:
+            try:
+                self._session_service.tighten_session(
+                    db,
+                    auth_user.user_id,
+                    session.id,
+                    safety_extract.session_update,
+                )
+            except DomainError as exc:
+                return ChatTurnResult(
+                    reply=f"Unable to apply dietary/allergen preference safely: {exc.message}",
+                    tool_actions=[],
+                    preview=None,
+                    cart=None,
+                )
+            active_restrictions = self._session_service._guardrail.resolve_effective_restrictions(
+                db,
+                auth_user.user_id,
+                session_id=session.id,
+            )
+
+        executor = ControlledMCPToolExecutor(
+            db=db,
+            auth_user=auth_user,
+            session_id=session.id,
+            history=history,
+            user_message=user_message,
+            uncertain_allergen_reason=safety_extract.uncertain_allergen_reason,
+            catalog_service=self._catalog_service,
+            cart_service=self._cart_service,
+            confirmation_service=self._confirmation_service,
+            order_service=self._order_service,
+        )
+
+        system_prompt = build_system_prompt(active_restrictions, city=default_city)
+        if any(msg.role == "assistant" for msg in history):
+            active_conf = db.scalar(
+                select(OrderConfirmation)
+                .where(
+                    OrderConfirmation.user_id == auth_user.user_id,
+                    OrderConfirmation.used_at.is_(None),
+                    OrderConfirmation.expires_at > datetime.now(timezone.utc),
+                )
+                .order_by(OrderConfirmation.created_at.desc())
+                .limit(1)
+            )
+            if active_conf is not None:
+                system_prompt += (
+                    "\nACTIVE UNUSED ORDER CONFIRMATION FROM PRIOR TURN "
+                    "(when the customer confirms, call place_order directly with this "
+                    "confirmation_token and a fresh idempotency_key; do NOT re-search or "
+                    "re-add items to the cart):\n"
+                    f"- confirmation_token: {active_conf.confirmation_token}\n"
+                    f"- total_rupees: ₹{active_conf.total_paise / 100:,.2f}\n"
+                    f"- requires_high_value_ack: {active_conf.requires_high_value_ack}\n"
+                )
+        tools = get_mcp_tool_definitions()
+        llm_messages: list[ChatMessage] = [
+            ChatMessage(role=msg.role, content=msg.content) for msg in history
+        ]
+        llm_messages.append(ChatMessage(role="user", content=user_message))
+
+        total_input_tokens = 0
+        total_output_tokens = 0
+        tool_call_count = 0
+        seen_signatures: set[tuple[str, str]] = set()
+        final_reply: str | None = None
+
+        for _ in range(self._max_iterations):
+            try:
+                llm_response: LLMResponse = _run_coro_sync(
+                    asyncio.wait_for(
+                        self._llm.generate(llm_messages, tools, system_prompt),
+                        timeout=self._timeout,
+                    )
+                )
+            except TimeoutError:
+                return ChatTurnResult(
+                    reply="The AI assistant timed out before finishing your request. Please retry safely.",
+                    tool_actions=list(executor.state.tool_actions),
+                    preview=executor.state.latest_preview,
+                    cart=executor.state.latest_cart,
+                    input_tokens=total_input_tokens,
+                    output_tokens=total_output_tokens,
+                )
+            except Exception:
+                return ChatTurnResult(
+                    reply="Unable to complete your request right now. No automatic duplicate orders were placed.",
+                    tool_actions=list(executor.state.tool_actions),
+                    preview=executor.state.latest_preview,
+                    cart=executor.state.latest_cart,
+                    input_tokens=total_input_tokens,
+                    output_tokens=total_output_tokens,
+                )
+
+            total_input_tokens += llm_response.usage.input_tokens
+            total_output_tokens += llm_response.usage.output_tokens
+
+            if llm_response.finish_reason == "error":
+                return ChatTurnResult(
+                    reply=(
+                        llm_response.text
+                        or "The AI provider returned an error. Your cart and orders were left in a safe state."
+                    ),
+                    tool_actions=list(executor.state.tool_actions),
+                    preview=executor.state.latest_preview,
+                    cart=executor.state.latest_cart,
+                    input_tokens=total_input_tokens,
+                    output_tokens=total_output_tokens,
+                )
+
+            if not llm_response.tool_calls:
+                final_reply = (llm_response.text or "").strip()
+                break
+
+            llm_messages.append(
+                ChatMessage(
+                    role="assistant",
+                    content=llm_response.text or "",
+                    tool_calls=list(llm_response.tool_calls),
+                )
+            )
+
+            loop_halted = False
+            for proposal in llm_response.tool_calls:
+                if tool_call_count >= self._max_tool_calls:
+                    loop_halted = True
+                    break
+
+                args_sig = json.dumps(proposal.arguments, sort_keys=True, separators=(",", ":"))
+                sig = (proposal.name, args_sig)
+                if sig in seen_signatures:
+                    loop_halted = True
+                    break
+                seen_signatures.add(sig)
+
+                tool_call_count += 1
+                outcome = executor.execute_tool(proposal.name, proposal.arguments)
+                llm_messages.append(
+                    ChatMessage(
+                        role="tool",
+                        tool_call_id=proposal.id,
+                        tool_name=proposal.name,
+                        content=outcome.llm_content,
+                    )
+                )
+
+            if loop_halted:
+                final_reply = (
+                    "Stopped automated tool execution after reaching safety/loop limits. "
+                    "Please review the current state or clarify your next step."
+                )
+                break
+
+        if not final_reply:
+            if executor.state.latest_preview is not None:
+                total_rupees = executor.state.latest_preview.get("total_paise", 0) / 100
+                final_reply = (
+                    f"Prepared your order preview (total ₹{total_rupees:,.2f}). "
+                    "Please review the details and confirm when ready."
+                )
+            else:
+                final_reply = (
+                    "Completed your request within safety limits. Please let me know how you would like to proceed."
+                )
+
+        return ChatTurnResult(
+            reply=final_reply,
+            tool_actions=list(executor.state.tool_actions),
+            preview=executor.state.latest_preview,
+            cart=executor.state.latest_cart,
+            input_tokens=total_input_tokens,
+            output_tokens=total_output_tokens,
+        )

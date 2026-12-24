@@ -95,4 +95,6 @@ def issue_eval_token(
     auth_service: AuthService = Depends(get_auth_service),
 ) -> EvalTokenResponse:
     """Create an isolated evaluator user/profile and return a short-lived scope='eval' JWT."""
-    return auth_service.issue_eval_token(db, payload)
+    result = auth_service.issue_eval_token(db, payload)
+    db.commit()
+    return result

@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, pool
 
 from app.config import get_settings
 from app.db.models import Base
+from app.db.session import normalize_postgresql_url
 
 config = context.config
 
@@ -18,7 +19,7 @@ target_metadata = Base.metadata
 
 def _get_database_url() -> str:
     """Load database URL from application settings without hardcoding credentials."""
-    return get_settings().database_url
+    return normalize_postgresql_url(get_settings().database_url)
 
 
 def run_migrations_offline() -> None:

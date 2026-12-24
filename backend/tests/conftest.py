@@ -104,6 +104,8 @@ def _configure_test_environment() -> None:
     os.environ["DATABASE_URL"] = target_url
     os.environ["ENVIRONMENT"] = "test"
     os.environ["JWT_SECRET_KEY"] = "test-only-jwt-secret-key-32-bytes-minimum-len"
+    os.environ["ENABLE_EVAL_ENDPOINTS"] = "false"
+    os.environ["AI_PROVIDER"] = "mock"
 
 
 _configure_test_environment()

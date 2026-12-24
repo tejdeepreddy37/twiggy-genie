@@ -16,6 +16,7 @@ from app.db.models import (
     Base,
     Cart,
     CartItem,
+    ConversationMessage,
     ConversationSession,
     Dish,
     Order,
@@ -38,6 +39,7 @@ EXPECTED_TABLES = {
     "carts",
     "cart_items",
     "conversation_sessions",
+    "conversation_messages",
     "order_confirmations",
     "orders",
     "order_items",
@@ -142,8 +144,8 @@ def _seed_base_entities(
 
 
 def test_all_required_models_registered() -> None:
-    """All 10 architecture tables are imported and registered on Base.metadata."""
-    assert len(EXPECTED_TABLES) == 10
+    """All 11 architecture tables are imported and registered on Base.metadata."""
+    assert len(EXPECTED_TABLES) == 11
     assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
     assert User.__tablename__ == "users"
     assert UserProfile.__tablename__ == "user_profiles"
@@ -152,6 +154,7 @@ def test_all_required_models_registered() -> None:
     assert Cart.__tablename__ == "carts"
     assert CartItem.__tablename__ == "cart_items"
     assert ConversationSession.__tablename__ == "conversation_sessions"
+    assert ConversationMessage.__tablename__ == "conversation_messages"
     assert OrderConfirmation.__tablename__ == "order_confirmations"
     assert Order.__tablename__ == "orders"
     assert OrderItem.__tablename__ == "order_items"
