@@ -5,27 +5,27 @@
   "rewrites": [
     {
       "source": "/auth/:path*",
-      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/auth/:path*"
+      "destination": "https://twiggy-genie-api-outn.onrender.com/auth/:path*"
     },
     {
       "source": "/profile",
-      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/profile"
+      "destination": "https://twiggy-genie-api-outn.onrender.com/profile"
     },
     {
       "source": "/health",
-      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/health"
+      "destination": "https://twiggy-genie-api-outn.onrender.com/health"
     },
     {
       "source": "/api/:path*",
-      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/api/:path*"
+      "destination": "https://twiggy-genie-api-outn.onrender.com/api/:path*"
     },
     {
       "source": "/mcp",
-      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/mcp"
+      "destination": "https://twiggy-genie-api-outn.onrender.com/mcp"
     },
     {
       "source": "/mcp/:path*",
-      "destination": "https://REPLACE_WITH_YOUR_BACKEND_DOMAIN/mcp/:path*"
+      "destination": "https://twiggy-genie-api-outn.onrender.com/mcp/:path*"
     },
     {
       "source": "/(.*)",
