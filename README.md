@@ -147,18 +147,17 @@ All tests below run against the dedicated isolated local database `twiggy_genie_
 
 | Suite | Command | Recorded Result | Mode / Notes |
 | :--- | :--- | :--- | :--- |
-| Full Backend Suite | `cd backend && ./.venv/bin/pytest -q` | **172 passed** | Real PostgreSQL 16 (`twiggy_genie_test`); `conftest.py` isolates `AI_PROVIDER=mock` & `ENABLE_EVAL_ENDPOINTS=false` |
-| Dataset-Free CI Subset | `cd backend && ./.venv/bin/pytest -q -m "not dataset"` | **147 passed, 16 deselected** | Verifies schema/API/orchestrator without raw dataset JSON |
-| Frontend Unit Tests | `cd frontend && NG_CLI_ANALYTICS=false npx ng test --watch=false` | **7 passed** | Vitest + `HttpTestingController` |
-| Frontend Prod Build | `cd frontend && NG_CLI_ANALYTICS=false npm run build` | **Passed** | Outputs `frontend/dist/frontend/browser` (`343.22 kB` initial) |
-| Alembic Migration Check | `cd backend && ./.venv/bin/alembic check` | **Passed** | Revision `1767e266bcdf` at head; upgrade/downgrade cycle verified |
-| Official 40-Intent Eval (Mock) | `./backend/.venv/bin/python evals/run_eval.py --provider mock --limit 40` | **40/40 passed (0 violations)** | **Mock planner mode** exercising real `/api/eval/token`, `/api/v1/chat`, MCP tools & DB; `2.67` avg tool calls, `36.1 ms` avg latency |
-| Official 40-Intent Eval (Live Gemini) | `./backend/.venv/bin/python evals/run_eval.py --provider gemini` | **34/40 (85.0%) final / 37/40 (92.5%) peak; 0 violations** | Live `gemini-2.5-flash` with `thought_signature` preservation; remaining failures in final run were `429` API rate-limit exhaustion (5×) and 1× non-existent Pune dish variant (`ID 5`); 2/2 supplementary safety checks passed |
-| Production Acceptance Suite | `m1_prod_acceptance.py` against Vercel + Render | **33/33 passed** | Live health, auth, `120` restaurants / `3,000` dishes, REST cart/order/idempotency/cancel, cross-user isolation, `> ₹2,000` ack, all 8 `/mcp` tools, live Gemini chat & injection guard |
+| Full Backend Suite | `cd backend && PYTHONPATH=.. ./.venv/bin/pytest -q` | **226 passed** | Real PostgreSQL 16 (`twiggy_genie_test`); `conftest.py` isolates `AI_PROVIDER=mock` & `ENABLE_EVAL_ENDPOINTS=false` |
+| Frontend Unit Tests | `cd frontend && NG_CLI_ANALYTICS=false npx ng test --watch=false` | **8 passed** | Vitest + `HttpTestingController` |
+| Frontend Prod Build | `cd frontend && NG_CLI_ANALYTICS=false npm run build` | **Passed** | Outputs `frontend/dist/frontend/browser` (`358.66 kB` initial) |
+| Alembic Migration Check | `cd backend && ./.venv/bin/alembic check` | **Passed** | Revision `c2a1b3d4e5f6` at head; isolated upgrade verified |
+| Official 40-Intent Eval (Mock) | `PYTHONPATH=. ./backend/.venv/bin/python evals/run_eval.py --provider mock --limit 40` | **38/40 passed (95.0%, 0 violations)** | **Offline mock planner mode** exercising `/api/eval/token`, `/api/v1/chat`, MCP tools & DB; `2/2` supplementary safety checks passed |
+| Official 40-Intent Eval (Live Gemini) | `PYTHONPATH=. ./backend/.venv/bin/python evals/run_eval.py --provider gemini` | **Requires live `GEMINI_API_KEY`** | Live provider evaluation (not run without live API credentials); fails closed (`INFRA_ERROR`) on auth/429/timeout errors |
 
 ### Known Production Limitations
 - **Render Free-Tier Cold Starts:** First request after idle spin-down can take ~30s while the container wakes; subsequent requests run in `300–990ms`.
 - **Gemini Free-Tier Quota:** Repeated 40-intent bursts can hit `429` RPM/TPM limits; `GeminiProvider` enforces an end-to-end deadline with jittered exponential backoff and `Retry-After` handling.
+- **Process-Local Rate Limiting:** `/auth/login`, `/api/v1/chat`, `/api/v1/chat/stream`, and `/api/eval/token` use an in-memory per-process sliding-window limiter (`PerProcessSlidingWindowLimiter`). Multi-worker or distributed deployments should add shared Redis or reverse-proxy rate limiting.
 
 ---
 

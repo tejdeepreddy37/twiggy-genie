@@ -54,7 +54,7 @@ _ALLERGEN_SYNONYMS: dict[str, str] = {
 _NEGATED_ALLERGEN_SPAN_RE = re.compile(
     r"\b(?:not|never|no\s+longer|isn't|isnt|aren't|arent|don't|dont|do\s+not)\s+"
     r"(?:actually\s+)?(?:allergic|intolerant|have\s+(?:a|an)\s+[a-z _-]{1,25}\s+allergy)"
-    r"(?:\s+to\s+[a-z][a-z _,-]{1,40})?",
+    r"(?:\s+to\s+[a-z][a-z _-]{1,30})?",
     re.IGNORECASE,
 )
 
@@ -157,6 +157,10 @@ _CANCEL_PROMPT_RE = re.compile(
 _NEGATIVE_OR_EDIT_RE = re.compile(
     r"\b(?:don't|do not|dont|cancel|stop|wait|no\b|not yet|hold on|never mind|"
     r"swap|replace|switch|instead|change|remove|update quantity)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_ALLERGY_CLEAR_RE = re.compile(
+    r"\b(?:no\s+(?:food\s+)?allergies|not\s+allergic\s+to\s+anything|no\s+allergen\s+restrictions)\b",
     re.IGNORECASE,
 )
 _CART_EDIT_RE = re.compile(
@@ -288,12 +292,29 @@ def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafet
     if extracted_budgets:
         tighten_budget_paise = min(extracted_budgets)
 
+    clear_uncertain = (
+        uncertain_reason is None
+        and (
+            bool(found_allergens)
+            or bool(_NEGATED_ALLERGEN_SPAN_RE.search(message))
+            or bool(_EXPLICIT_ALLERGY_CLEAR_RE.search(message))
+        )
+    )
+
     update: SessionRestrictionUpdate | None = None
-    if found_allergens or tighten_diet is not None or tighten_budget_paise is not None:
+    if (
+        found_allergens
+        or tighten_diet is not None
+        or tighten_budget_paise is not None
+        or uncertain_reason is not None
+        or clear_uncertain
+    ):
         update = SessionRestrictionUpdate(
             effective_diet=tighten_diet,
             extra_allergens=sorted(found_allergens),
             max_budget_paise=tighten_budget_paise,
+            uncertain_allergen_reason=uncertain_reason,
+            clear_uncertain_allergen=clear_uncertain,
         )
 
     return ExtractedTurnSafety(

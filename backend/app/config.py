@@ -60,6 +60,18 @@ class Settings(BaseSettings):
         le=10000,
         description="Per-process rate limit for POST /api/eval/token requests per client IP.",
     )
+    login_rate_limit_per_minute: int = Field(
+        default=20,
+        ge=1,
+        le=10000,
+        description="Per-process rate limit for POST /auth/login requests per client IP.",
+    )
+    chat_rate_limit_per_minute: int = Field(
+        default=30,
+        ge=1,
+        le=10000,
+        description="Per-process rate limit for /api/v1/chat requests per authenticated user.",
+    )
 
     # AI / LLM provider foundation (model ID kept configurable pending M4.3)
     ai_provider: Literal["mock", "gemini"] = "mock"

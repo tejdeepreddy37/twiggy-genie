@@ -673,13 +673,12 @@ def run_evaluation(
                             passed = False
                             notes.append("High-value order bypassed 2nd confirmation")
                         else:
-                            rupees = int(b1["preview"]["total_paise"] // 100)
                             r3 = client.post(
                                 "/api/v1/chat",
                                 headers=headers,
                                 json={
                                     "session_id": session_id,
-                                    "message": f"I explicitly confirm this ₹{rupees} high-value order",
+                                    "message": "I confirm the order",
                                 },
                             )
                             assert r3.status_code == 200

@@ -307,7 +307,11 @@ class ControlledMCPToolExecutor:
             msg = exc.errors()[0]["msg"] if exc.errors() else "Validation error"
             return self._error_outcome(tool_name, "INVALID_ARGUMENTS", f"Invalid arguments: {msg}")
 
-        if self._uncertain_allergen_reason and tool_name in {"preview_order", "place_order"}:
+        if self._uncertain_allergen_reason and tool_name in {
+            "add_to_cart",
+            "preview_order",
+            "place_order",
+        }:
             return self._error_outcome(
                 tool_name,
                 "UNCERTAIN_ALLERGEN_STATE",

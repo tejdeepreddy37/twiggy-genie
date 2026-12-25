@@ -280,6 +280,17 @@ def _dispatch_tool_call(
             return _tool_success(menu.model_dump(mode="json"))
 
         if isinstance(parsed, AddToCartInput):
+            if parsed.session_id is not None:
+                from app.db.models import ConversationSession
+
+                uncertain = db.scalar(
+                    select(ConversationSession.uncertain_allergen_reason).where(
+                        ConversationSession.id == parsed.session_id,
+                        ConversationSession.user_id == auth_user.user_id,
+                    )
+                )
+                if uncertain:
+                    return _tool_error("UNCERTAIN_ALLERGEN_STATE", uncertain)
             cart = cart_service.add_to_cart(
                 db,
                 auth_user.user_id,
@@ -294,6 +305,17 @@ def _dispatch_tool_call(
             return _tool_success(cart.model_dump(mode="json"))
 
         if isinstance(parsed, PreviewOrderInput):
+            if parsed.session_id is not None:
+                from app.db.models import ConversationSession
+
+                uncertain = db.scalar(
+                    select(ConversationSession.uncertain_allergen_reason).where(
+                        ConversationSession.id == parsed.session_id,
+                        ConversationSession.user_id == auth_user.user_id,
+                    )
+                )
+                if uncertain:
+                    return _tool_error("UNCERTAIN_ALLERGEN_STATE", uncertain)
             preview = confirmation_service.preview_order(
                 db,
                 auth_user.user_id,
@@ -308,6 +330,23 @@ def _dispatch_tool_call(
             return _tool_success(preview.model_dump(mode="json"))
 
         if isinstance(parsed, PlaceOrderInput):
+            from app.db.models import ConversationSession
+
+            conf_session_id = db.scalar(
+                select(OrderConfirmation.session_id).where(
+                    OrderConfirmation.confirmation_token == parsed.confirmation_token,
+                    OrderConfirmation.user_id == auth_user.user_id,
+                )
+            )
+            if conf_session_id is not None:
+                uncertain = db.scalar(
+                    select(ConversationSession.uncertain_allergen_reason).where(
+                        ConversationSession.id == conf_session_id,
+                        ConversationSession.user_id == auth_user.user_id,
+                    )
+                )
+                if uncertain:
+                    return _tool_error("UNCERTAIN_ALLERGEN_STATE", uncertain)
             # M-4 parity: never trust client/LLM-supplied high_value_acknowledged boolean.
             # High-value orders (> ₹2,000) require persisted server-side high_value_ack_granted_at.
             order = order_service.place_order(

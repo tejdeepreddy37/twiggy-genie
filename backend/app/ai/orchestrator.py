@@ -126,7 +126,7 @@ class AgentOrchestrator(ChatTurnExecutor):
     def execute_turn(
         self,
         *,
-        db: Session,
+        db: Session | None,
         auth_user: AuthenticatedUser,
         session: ConversationSessionOut,
         history: list[ConversationMessageOut],
@@ -134,19 +134,47 @@ class AgentOrchestrator(ChatTurnExecutor):
         effective_restrictions: EffectiveRestrictions,
         default_city: str,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        session_factory: Callable[[], Session] | None = None,
     ) -> ChatTurnResult:
         """Execute one bounded, guardrail-enforced conversational turn."""
+        if db is None and session_factory is None:
+            raise ValueError("Either db or session_factory must be provided")
+
         safety_extract = extract_restriction_updates_from_message(user_message)
         active_restrictions = effective_restrictions
+        active_uncertain_reason = session.uncertain_allergen_reason
 
         if safety_extract.session_update is not None:
             try:
-                self._session_service.tighten_session(
-                    db,
-                    auth_user.user_id,
-                    session.id,
-                    safety_extract.session_update,
-                )
+                if session_factory is not None:
+                    with session_factory() as setup_db:
+                        with setup_db.begin():
+                            updated_session = self._session_service.tighten_session(
+                                setup_db,
+                                auth_user.user_id,
+                                session.id,
+                                safety_extract.session_update,
+                            )
+                            active_uncertain_reason = updated_session.uncertain_allergen_reason
+                            active_restrictions = self._session_service._guardrail.resolve_effective_restrictions(
+                                setup_db,
+                                auth_user.user_id,
+                                session_id=session.id,
+                            )
+                else:
+                    assert db is not None
+                    updated_session = self._session_service.tighten_session(
+                        db,
+                        auth_user.user_id,
+                        session.id,
+                        safety_extract.session_update,
+                    )
+                    active_uncertain_reason = updated_session.uncertain_allergen_reason
+                    active_restrictions = self._session_service._guardrail.resolve_effective_restrictions(
+                        db,
+                        auth_user.user_id,
+                        session_id=session.id,
+                    )
             except DomainError as exc:
                 return ChatTurnResult(
                     reply=f"Unable to apply dietary/allergen preference safely: {exc.message}",
@@ -154,19 +182,14 @@ class AgentOrchestrator(ChatTurnExecutor):
                     preview=None,
                     cart=None,
                 )
-            active_restrictions = self._session_service._guardrail.resolve_effective_restrictions(
-                db,
-                auth_user.user_id,
-                session_id=session.id,
-            )
 
         executor = ControlledMCPToolExecutor(
-            db=db,
+            db=db,  # type: ignore[arg-type]
             auth_user=auth_user,
             session_id=session.id,
             history=history,
             user_message=user_message,
-            uncertain_allergen_reason=safety_extract.uncertain_allergen_reason,
+            uncertain_allergen_reason=active_uncertain_reason,
             catalog_service=self._catalog_service,
             cart_service=self._cart_service,
             confirmation_service=self._confirmation_service,
@@ -179,21 +202,31 @@ class AgentOrchestrator(ChatTurnExecutor):
             None,
         )
         if last_assistant is not None:
-            active_conf = db.scalar(
-                select(OrderConfirmation)
-                .where(
-                    OrderConfirmation.user_id == auth_user.user_id,
-                    OrderConfirmation.session_id == session.id,
-                    OrderConfirmation.used_at.is_(None),
-                    OrderConfirmation.expires_at > datetime.now(timezone.utc),
+            def _load_active_conf(read_db: Session) -> tuple[OrderConfirmation | None, int | None]:
+                conf = read_db.scalar(
+                    select(OrderConfirmation)
+                    .where(
+                        OrderConfirmation.user_id == auth_user.user_id,
+                        OrderConfirmation.session_id == session.id,
+                        OrderConfirmation.used_at.is_(None),
+                        OrderConfirmation.expires_at > datetime.now(timezone.utc),
+                    )
+                    .order_by(OrderConfirmation.created_at.desc(), OrderConfirmation.id.desc())
+                    .limit(1)
                 )
-                .order_by(OrderConfirmation.created_at.desc(), OrderConfirmation.id.desc())
-                .limit(1)
-            )
+                if conf is None:
+                    return None, None
+                c_ver = read_db.scalar(select(Cart.version).where(Cart.id == conf.cart_id))
+                return conf, c_ver
+
+            if session_factory is not None:
+                with session_factory() as conf_db:
+                    active_conf, cart_ver = _load_active_conf(conf_db)
+            else:
+                assert db is not None
+                active_conf, cart_ver = _load_active_conf(db)
+
             if active_conf is not None:
-                cart_ver = db.scalar(
-                    select(Cart.version).where(Cart.id == active_conf.cart_id)
-                )
                 if (
                     cart_ver == active_conf.cart_version
                     and last_assistant.created_at + timedelta(seconds=5) >= active_conf.created_at
@@ -399,7 +432,14 @@ class AgentOrchestrator(ChatTurnExecutor):
                             "call_id": proposal.id,
                         }
                     )
-                outcome = executor.execute_tool(proposal.name, proposal.arguments)
+                if session_factory is not None:
+                    with session_factory() as tool_db:
+                        with tool_db.begin():
+                            executor._db = tool_db
+                            outcome = executor.execute_tool(proposal.name, proposal.arguments)
+                            executor._db = None  # type: ignore[assignment]
+                else:
+                    outcome = executor.execute_tool(proposal.name, proposal.arguments)
                 if on_event is not None and executor.state.tool_actions:
                     latest_act = executor.state.tool_actions[-1]
                     on_event(

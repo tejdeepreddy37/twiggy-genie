@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,8 @@ from app.api.deps import (
     get_db_session_factory,
     get_db_tx,
 )
+from app.config import get_settings
+from app.rate_limit import PerProcessSlidingWindowLimiter
 from app.services.exceptions import DomainError
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.chat import (
@@ -38,6 +40,22 @@ from app.services.conversation_service import (
 )
 
 router = APIRouter(tags=["chat"])
+_chat_rate_limiter = PerProcessSlidingWindowLimiter(window_seconds=60.0)
+
+
+def _require_chat_rate_limit(
+    chat_user: AuthenticatedUser = Depends(get_chat_user),
+) -> AuthenticatedUser:
+    settings = get_settings()
+    if not _chat_rate_limiter.allow(
+        str(chat_user.user_id),
+        limit=settings.chat_rate_limit_per_minute,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Chat rate limit exceeded. Please wait a moment before sending another message.",
+        )
+    return chat_user
 
 
 @router.post(
@@ -110,14 +128,17 @@ def get_conversation(
 )
 def post_chat_turn(
     payload: ChatRequest,
-    chat_user: AuthenticatedUser = Depends(get_chat_user),
-    db: Session = Depends(get_db_tx),
+    chat_user: AuthenticatedUser = Depends(_require_chat_rate_limit),
+    session_factory: Callable[[], Session] = Depends(get_db_session_factory),
     conversation_service: ConversationService = Depends(get_conversation_service),
 ) -> ChatResponse:
-    """Persist and process a single chat turn with optional retry deduplication."""
-    result = conversation_service.process_chat_turn(db, chat_user, payload)
-    db.commit()
-    return result
+    """Persist and process a single chat turn with lock-free LLM inference and deduplication."""
+    return conversation_service.process_chat_turn(
+        None,
+        chat_user,
+        payload,
+        session_factory=session_factory,
+    )
 
 
 def _format_sse(event_type: str, data: dict[str, Any]) -> str:
@@ -131,7 +152,7 @@ def _format_sse(event_type: str, data: dict[str, Any]) -> str:
 async def stream_chat_turn(
     request: Request,
     payload: ChatRequest,
-    chat_user: AuthenticatedUser = Depends(get_chat_user),
+    chat_user: AuthenticatedUser = Depends(_require_chat_rate_limit),
     session_factory: Callable[[], Session] = Depends(get_db_session_factory),
     conversation_service: ConversationService = Depends(get_conversation_service),
 ) -> StreamingResponse:
@@ -150,25 +171,16 @@ async def stream_chat_turn(
         event_queue.put((evt_type, data))
 
     def _worker() -> None:
-        db = session_factory()
         try:
-            db.begin()
             res = conversation_service.process_chat_turn(
-                db,
+                None,
                 chat_user,
                 payload,
                 on_event=_on_event,
+                session_factory=session_factory,
             )
             if cancelled.is_set():
-                if db.in_transaction():
-                    db.rollback()
                 return
-            if emitted_error.is_set() and res.turn_status in {"failed", "timed_out"}:
-                if db.in_transaction():
-                    db.rollback()
-                return
-            if db.in_transaction():
-                db.commit()
             if emitted_error.is_set():
                 return
             if res.deduplicated and res.reply:
@@ -176,17 +188,12 @@ async def stream_chat_turn(
                     event_queue.put(("delta", {"text": res.reply[idx : idx + 24]}))
             event_queue.put(("done", res.model_dump(mode="json")))
         except DomainError as exc:
-            if db.in_transaction():
-                db.rollback()
             event_queue.put(("error", {"code": exc.code, "detail": exc.message}))
         except Exception:
-            if db.in_transaction():
-                db.rollback()
             event_queue.put(
                 ("error", {"code": "INTERNAL_ERROR", "detail": "Chat stream failed safely."})
             )
         finally:
-            db.close()
             event_queue.put(None)
 
     worker_task = asyncio.create_task(asyncio.to_thread(_worker))

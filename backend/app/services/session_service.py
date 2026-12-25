@@ -38,6 +38,7 @@ class ConversationSessionService:
             effective_diet=DietType(row.effective_diet) if row.effective_diet else None,
             extra_allergens=list(row.extra_allergens),
             max_budget_paise=row.max_budget_paise,
+            uncertain_allergen_reason=row.uncertain_allergen_reason,
             version=row.version,
             expires_at=row.expires_at,
             updated_at=row.updated_at,
@@ -161,6 +162,14 @@ class ConversationSessionService:
             if tighter_budget != row.max_budget_paise:
                 row.max_budget_paise = tighter_budget
                 changed = True
+
+        if update.uncertain_allergen_reason is not None:
+            if row.uncertain_allergen_reason != update.uncertain_allergen_reason:
+                row.uncertain_allergen_reason = update.uncertain_allergen_reason
+                changed = True
+        elif update.clear_uncertain_allergen and row.uncertain_allergen_reason is not None:
+            row.uncertain_allergen_reason = None
+            changed = True
 
         if changed:
             row.version += 1

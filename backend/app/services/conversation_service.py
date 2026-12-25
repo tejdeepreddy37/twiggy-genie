@@ -130,6 +130,7 @@ def _session_row_to_out(row: ConversationSession) -> ConversationSessionOut:
         effective_diet=DietType(row.effective_diet) if row.effective_diet else None,
         extra_allergens=list(row.extra_allergens),
         max_budget_paise=row.max_budget_paise,
+        uncertain_allergen_reason=row.uncertain_allergen_reason,
         version=row.version,
         expires_at=row.expires_at,
         updated_at=row.updated_at,
@@ -427,17 +428,320 @@ class ConversationService:
             }
         )
 
+    def _process_chat_turn_split_tx(
+        self,
+        *,
+        session_factory: Callable[[], Session],
+        auth_user: AuthenticatedUser,
+        request: ChatRequest,
+        turn_executor: ChatTurnExecutor | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+        now: datetime | None = None,
+    ) -> ChatResponse:
+        """H-4: 3-phase chat lifecycle (short read TX -> lock-free LLM -> short write TX)."""
+        import inspect
+
+        current_time = self._normalize_utc(now)
+        message_hash = self._hash_message(request.message)
+
+        # Phase 1: Short Read/Setup Transaction (releases all DB locks before LLM inference)
+        with session_factory() as db1:
+            with db1.begin():
+                user_row = db1.scalar(
+                    select(User).where(User.id == auth_user.user_id).with_for_update(read=True)
+                )
+                if user_row is None:
+                    raise NotFoundError("Authenticated user not found", code="USER_NOT_FOUND")
+
+                profile_row = db1.scalar(
+                    select(UserProfile)
+                    .where(UserProfile.user_id == auth_user.user_id)
+                    .with_for_update(read=True)
+                )
+                if profile_row is None:
+                    raise NotFoundError("User profile not found", code="PROFILE_NOT_FOUND")
+
+                default_city = profile_row.default_city
+
+                if request.session_id is None:
+                    if request.client_message_id is not None:
+                        if db1.bind is not None and db1.bind.dialect.name == "postgresql":
+                            db1.execute(
+                                text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                                {
+                                    "k": f"chat_first_msg:{auth_user.user_id}:{request.client_message_id}"
+                                },
+                            )
+                        existing_first = db1.scalar(
+                            select(ConversationMessage)
+                            .where(
+                                ConversationMessage.user_id == auth_user.user_id,
+                                ConversationMessage.client_message_id == request.client_message_id,
+                            )
+                            .order_by(
+                                ConversationMessage.created_at.asc(),
+                                ConversationMessage.id.asc(),
+                            )
+                            .limit(1)
+                        )
+                        if existing_first is not None:
+                            if existing_first.request_content_hash != message_hash:
+                                raise ConflictError(
+                                    "client_message_id was already used with different message content",
+                                    code="CLIENT_MESSAGE_ID_CONFLICT",
+                                )
+                            if existing_first.response_payload is None:
+                                raise ConflictError(
+                                    "Existing message turn is incomplete and cannot be replayed safely",
+                                    code="INCOMPLETE_TURN_REPLAY",
+                                )
+                            eff = self._guardrail.resolve_effective_restrictions(
+                                db1,
+                                auth_user.user_id,
+                                session_id=existing_first.session_id,
+                                now=current_time,
+                            )
+                            return self._sanitize_replay_payload(
+                                db1,
+                                auth_user=auth_user,
+                                session_id=existing_first.session_id,
+                                stored_payload=existing_first.response_payload,
+                                effective_restrictions=eff,
+                                city=default_city,
+                                current_time=current_time,
+                            )
+                    created = self._session_service.create_session(
+                        db1,
+                        auth_user.user_id,
+                        now=current_time,
+                    )
+                    session_row = db1.scalar(
+                        select(ConversationSession)
+                        .where(
+                            ConversationSession.id == created.id,
+                            ConversationSession.user_id == auth_user.user_id,
+                        )
+                        .with_for_update()
+                    )
+                else:
+                    session_row = db1.scalar(
+                        select(ConversationSession)
+                        .where(
+                            ConversationSession.id == request.session_id,
+                            ConversationSession.user_id == auth_user.user_id,
+                        )
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+
+                if session_row is None:
+                    raise NotFoundError("Conversation session not found", code="SESSION_NOT_FOUND")
+                if session_row.expires_at <= current_time:
+                    raise ConflictError("Conversation session has expired", code="SESSION_EXPIRED")
+
+                effective = self._guardrail.resolve_effective_restrictions(
+                    db1,
+                    auth_user.user_id,
+                    session_id=session_row.id,
+                    now=current_time,
+                )
+
+                if request.client_message_id is not None:
+                    existing = db1.scalar(
+                        select(ConversationMessage).where(
+                            ConversationMessage.session_id == session_row.id,
+                            ConversationMessage.user_id == auth_user.user_id,
+                            ConversationMessage.client_message_id == request.client_message_id,
+                        )
+                    )
+                    if existing is not None:
+                        if existing.request_content_hash != message_hash:
+                            raise ConflictError(
+                                "client_message_id was already used with different message content",
+                                code="CLIENT_MESSAGE_ID_CONFLICT",
+                            )
+                        if existing.response_payload is None:
+                            raise ConflictError(
+                                "Existing message turn is incomplete and cannot be replayed safely",
+                                code="INCOMPLETE_TURN_REPLAY",
+                            )
+                        return self._sanitize_replay_payload(
+                            db1,
+                            auth_user=auth_user,
+                            session_id=session_row.id,
+                            stored_payload=existing.response_payload,
+                            effective_restrictions=effective,
+                            city=default_city,
+                            current_time=current_time,
+                        )
+
+                target_session_id = session_row.id
+                session_out = _session_row_to_out(session_row)
+                history = self.load_bounded_history(
+                    db1,
+                    auth_user.user_id,
+                    target_session_id,
+                    max_messages=MAX_CONTEXT_HISTORY_MESSAGES,
+                )
+
+        # Phase 2: Slow LLM Inference (zero DB locks held; tool calls use short transactions)
+        executor = turn_executor or self._default_executor
+        exec_sig = inspect.signature(executor.execute_turn).parameters
+        if "session_factory" in exec_sig:
+            exec_kwargs: dict[str, Any] = {
+                "db": None,
+                "auth_user": auth_user,
+                "session": session_out,
+                "history": history,
+                "user_message": request.message,
+                "effective_restrictions": effective,
+                "default_city": default_city,
+                "session_factory": session_factory,
+            }
+            if on_event is not None and "on_event" in exec_sig:
+                exec_kwargs["on_event"] = on_event
+            turn_result = executor.execute_turn(**exec_kwargs)
+        else:
+            with session_factory() as db2:
+                with db2.begin():
+                    exec_kwargs2: dict[str, Any] = {
+                        "db": db2,
+                        "auth_user": auth_user,
+                        "session": session_out,
+                        "history": history,
+                        "user_message": request.message,
+                        "effective_restrictions": effective,
+                        "default_city": default_city,
+                    }
+                    if on_event is not None and "on_event" in exec_sig:
+                        exec_kwargs2["on_event"] = on_event
+                    turn_result = executor.execute_turn(**exec_kwargs2)
+
+        # Phase 3: Short Write/Persist Transaction
+        with session_factory() as db3:
+            with db3.begin():
+                session_row = db3.scalar(
+                    select(ConversationSession)
+                    .where(
+                        ConversationSession.id == target_session_id,
+                        ConversationSession.user_id == auth_user.user_id,
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if session_row is None:
+                    raise NotFoundError("Conversation session not found", code="SESSION_NOT_FOUND")
+
+                effective_after = self._guardrail.resolve_effective_restrictions(
+                    db3,
+                    auth_user.user_id,
+                    session_id=session_row.id,
+                    now=current_time,
+                )
+
+                if request.client_message_id is not None:
+                    raced = db3.scalar(
+                        select(ConversationMessage).where(
+                            ConversationMessage.session_id == session_row.id,
+                            ConversationMessage.user_id == auth_user.user_id,
+                            ConversationMessage.client_message_id == request.client_message_id,
+                        )
+                    )
+                    if raced is not None and raced.response_payload is not None:
+                        return self._sanitize_replay_payload(
+                            db3,
+                            auth_user=auth_user,
+                            session_id=session_row.id,
+                            stored_payload=raced.response_payload,
+                            effective_restrictions=effective_after,
+                            city=default_city,
+                            current_time=current_time,
+                        )
+
+                current_max_seq = int(
+                    db3.scalar(
+                        select(func.coalesce(func.max(ConversationMessage.sequence_no), 0)).where(
+                            ConversationMessage.session_id == session_row.id
+                        )
+                    )
+                    or 0
+                )
+
+                user_msg = ConversationMessage(
+                    session_id=session_row.id,
+                    user_id=auth_user.user_id,
+                    sequence_no=current_max_seq + 1,
+                    role="user",
+                    content=request.message,
+                    client_message_id=request.client_message_id,
+                    request_content_hash=message_hash,
+                    created_at=current_time,
+                )
+                assistant_msg = ConversationMessage(
+                    session_id=session_row.id,
+                    user_id=auth_user.user_id,
+                    sequence_no=current_max_seq + 2,
+                    role="assistant",
+                    content=turn_result.reply,
+                    created_at=current_time,
+                )
+                db3.add_all([user_msg, assistant_msg])
+                db3.flush()
+
+                response = ChatResponse(
+                    api_version="v1",
+                    session_id=session_row.id,
+                    session_version=session_row.version,
+                    user_message_id=user_msg.id,
+                    assistant_message_id=assistant_msg.id,
+                    sequence_no=assistant_msg.sequence_no,
+                    reply=turn_result.reply,
+                    tool_actions=list(turn_result.tool_actions),
+                    preview=turn_result.preview,
+                    cart=turn_result.cart,
+                    usage=ChatUsageOut(
+                        input_tokens=turn_result.input_tokens,
+                        output_tokens=turn_result.output_tokens,
+                    ),
+                    effective_restrictions=_restrictions_to_dict(
+                        effective_after,
+                        city=default_city,
+                    ),
+                    turn_status=turn_result.turn_status,
+                    deduplicated=False,
+                )
+                user_msg.response_payload = response.model_dump(mode="json")
+                session_row.updated_at = current_time
+                db3.flush()
+                return response
+
     def process_chat_turn(
         self,
-        db: Session,
+        db: Session | None,
         auth_user: AuthenticatedUser,
         request: ChatRequest,
         *,
         turn_executor: ChatTurnExecutor | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
         now: datetime | None = None,
+        session_factory: Callable[[], Session] | None = None,
     ) -> ChatResponse:
-        """Execute and persist one conversation turn with strict ownership and deduplication."""
+        """Execute and persist one conversation turn with strict ownership and deduplication.
+
+        When ``session_factory`` is provided, Phase 1 (read/setup), Phase 2 (LLM inference),
+        and Phase 3 (write/persist) run in separate short transactions so no DB row locks
+        are held during slow LLM inference.
+        """
+        if session_factory is not None:
+            return self._process_chat_turn_split_tx(
+                session_factory=session_factory,
+                auth_user=auth_user,
+                request=request,
+                turn_executor=turn_executor,
+                on_event=on_event,
+                now=now,
+            )
+        assert db is not None, "db is required when session_factory is not provided"
         current_time = self._normalize_utc(now)
 
         # Follow global lock order: User (SHARE) -> UserProfile (SHARE) -> ConversationSession (UPDATE)

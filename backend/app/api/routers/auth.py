@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_auth_service, get_current_user, get_db_tx
+from app.config import get_settings
+from app.rate_limit import PerProcessSlidingWindowLimiter
 from app.schemas.auth import (
     AuthenticatedUser,
     AuthTokenResponse,
@@ -16,6 +18,20 @@ from app.schemas.auth import (
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+_login_rate_limiter = PerProcessSlidingWindowLimiter(window_seconds=60.0)
+
+
+def _require_login_rate_limit(request: Request) -> None:
+    settings = get_settings()
+    client_ip = request.client.host if request.client is not None else "unknown"
+    if not _login_rate_limiter.allow(
+        client_ip,
+        limit=settings.login_rate_limit_per_minute,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please wait a minute and try again.",
+        )
 
 
 @router.post(
@@ -38,6 +54,7 @@ def register(
     "/login",
     response_model=AuthTokenResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(_require_login_rate_limit)],
 )
 def login(
     payload: LoginRequest,
