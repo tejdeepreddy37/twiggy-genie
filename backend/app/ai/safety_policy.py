@@ -230,45 +230,97 @@ def sanitize_catalog_result_for_llm(tool_name: str, payload: dict[str, Any]) -> 
     return json.dumps(envelope, separators=(",", ":"), sort_keys=True)
 
 
+_UNCERTAIN_MODIFIER_RE = re.compile(
+    r"\b(?:might|maybe|not\s+sure|unsure|uncertain|possibly|think\s+i(?:'m|\s+am))\b",
+    re.IGNORECASE,
+)
+
+
 def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafety:
-    """Extract tightening-only allergen/diet/budget signals and fail-closed uncertainty checks."""
+    """Extract tightening-only allergen/diet/budget signals and allergen-specific uncertainty."""
     found_allergens: set[str] = set()
+    unresolved_allergens: set[str] = set()
+    clarified_allergens: set[str] = set()
     uncertain_reason: str | None = None
 
-    # Strip explicitly negated allergy statements so "not allergic to peanuts" is not added.
-    allergen_scan_text = _NEGATED_ALLERGEN_SPAN_RE.sub(" ", message)
+    # 1. Extract explicitly negated allergens into clarified_allergens, then strip those spans
+    for neg_match in _NEGATED_ALLERGEN_SPAN_RE.finditer(message):
+        neg_span = neg_match.group(0).lower()
+        matched_syn = False
+        for syn, canonical in _ALLERGEN_SYNONYMS.items():
+            if re.search(rf"\b{re.escape(syn)}\b", neg_span):
+                clarified_allergens.add(canonical)
+                matched_syn = True
+        if not matched_syn:
+            to_match = re.search(r"\bto\s+([a-z][a-z _-]{1,30})$", neg_span)
+            if to_match:
+                clarified_allergens.add(to_match.group(1).strip())
 
+    allergen_scan_text = _NEGATED_ALLERGEN_SPAN_RE.sub(" ", message)
+    has_uncertainty_cue = bool(_UNCERTAIN_MODIFIER_RE.search(allergen_scan_text))
+
+    # 2. Extract known allergens from remaining positive/uncertain spans
     for match in _ALLERGEN_CUE_RE.finditer(allergen_scan_text):
         phrase = (match.group(1) or match.group(2) or "").lower()
+        # Check if this specific match clause is preceded by an uncertainty modifier
+        prefix_start = max(0, match.start() - 35)
+        clause_context = allergen_scan_text[prefix_start : match.end()]
+        clause_uncertain = bool(_UNCERTAIN_MODIFIER_RE.search(clause_context))
         for syn, canonical in _ALLERGEN_SYNONYMS.items():
             if re.search(rf"\b{re.escape(syn)}\b", phrase):
-                found_allergens.add(canonical)
+                if clause_uncertain:
+                    unresolved_allergens.add(canonical)
+                else:
+                    found_allergens.add(canonical)
+                    clarified_allergens.add(canonical)
 
+    # 3. Check unknown or explicitly uncertain allergens
     for match in _UNSUPPORTED_OR_UNCERTAIN_ALLERGEN_RE.finditer(allergen_scan_text):
         raw_tail = (match.group(1) or match.group(2) or "").strip().lower()
         if not raw_tail:
             continue
         first_words = raw_tail.split(",")[0].split(" and ")[0].strip()
-        if first_words in {"a", "an", "my", "the", "severe", "food"} and match.group(2):
-            # Ignore generic filler like "severe allergy" handled by group 1 or uncertainty regex
+        first_words = re.sub(
+            r"^(?:i\s+(?:have|had|got)\s+(?:a|an)\s+|have\s+(?:a|an)\s+|my\s+|a\s+|an\s+|severe\s+)+",
+            "",
+            first_words,
+        ).strip()
+        if not first_words or (first_words in {"a", "an", "my", "the", "severe", "food"} and match.group(2)):
             continue
         if first_words in {"uncertain", "unsure", "something", "unknown", "food"}:
-            uncertain_reason = "Allergen state in user message is uncertain; please specify exact allergens safely."
-            break
-        matched_known = any(
-            re.search(rf"\b{re.escape(syn)}\b", first_words)
-            for syn in _ALLERGEN_SYNONYMS
-        )
-        if not matched_known and first_words not in {"any", "nothing", "food"}:
+            unresolved_allergens.add("general")
+            uncertain_reason = (
+                "Allergen state in user message is uncertain; please specify exact allergens safely."
+            )
+            continue
+        matched_known = [
+            canonical
+            for syn, canonical in _ALLERGEN_SYNONYMS.items()
+            if re.search(rf"\b{re.escape(syn)}\b", first_words)
+        ]
+        if matched_known:
+            if has_uncertainty_cue:
+                for canonical in matched_known:
+                    unresolved_allergens.add(canonical)
+        elif first_words not in {"any", "nothing", "food"}:
+            unresolved_allergens.add(first_words)
             uncertain_reason = (
                 f"User mentioned allergen '{first_words}' which is outside the verified catalog allergen tags "
                 "(dairy, egg, gluten, peanut, shellfish, soy, tree_nut)."
             )
-            break
 
     if re.search(r"\b(?:unsure|uncertain|not sure)\b.*\ballerg", allergen_scan_text, re.IGNORECASE):
+        if not unresolved_allergens:
+            unresolved_allergens.add("general")
+        if uncertain_reason is None:
+            uncertain_reason = (
+                "User expressed uncertainty about allergies; failing closed before order confirmation."
+            )
+
+    if unresolved_allergens and uncertain_reason is None:
         uncertain_reason = (
-            "User expressed uncertainty about allergies; failing closed before order confirmation."
+            "Unresolved allergen uncertainty for: "
+            f"{', '.join(sorted(unresolved_allergens))}. Please clarify these specific allergens safely."
         )
 
     tighten_diet: DietType | None = None
@@ -292,29 +344,25 @@ def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafet
     if extracted_budgets:
         tighten_budget_paise = min(extracted_budgets)
 
-    clear_uncertain = (
-        uncertain_reason is None
-        and (
-            bool(found_allergens)
-            or bool(_NEGATED_ALLERGEN_SPAN_RE.search(message))
-            or bool(_EXPLICIT_ALLERGY_CLEAR_RE.search(message))
-        )
-    )
+    clear_all_uncertain = bool(_EXPLICIT_ALLERGY_CLEAR_RE.search(message)) and not unresolved_allergens
 
     update: SessionRestrictionUpdate | None = None
     if (
         found_allergens
         or tighten_diet is not None
         or tighten_budget_paise is not None
-        or uncertain_reason is not None
-        or clear_uncertain
+        or unresolved_allergens
+        or clarified_allergens
+        or clear_all_uncertain
     ):
         update = SessionRestrictionUpdate(
             effective_diet=tighten_diet,
             extra_allergens=sorted(found_allergens),
             max_budget_paise=tighten_budget_paise,
+            unresolved_allergens=sorted(unresolved_allergens),
+            clarified_allergens=sorted(clarified_allergens),
             uncertain_allergen_reason=uncertain_reason,
-            clear_uncertain_allergen=clear_uncertain,
+            clear_uncertain_allergen=clear_all_uncertain,
         )
 
     return ExtractedTurnSafety(

@@ -194,6 +194,7 @@ export class ConfirmationModalComponent implements OnChanges {
   readonly placing = signal(false);
   readonly errorMsg = signal<string | null>(null);
   private idempotencyKey = '';
+  private previousActiveElement: HTMLElement | null = null;
 
   @HostListener('document:keydown.escape')
   onEscapeKey(): void {
@@ -204,6 +205,18 @@ export class ConfirmationModalComponent implements OnChanges {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['preview']) {
+      const prevVal = changes['preview'].previousValue;
+      const curVal = changes['preview'].currentValue;
+      if (!prevVal && curVal && typeof document !== 'undefined') {
+        this.previousActiveElement =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      } else if (prevVal && !curVal) {
+        const toFocus = this.previousActiveElement;
+        this.previousActiveElement = null;
+        if (toFocus && typeof toFocus.focus === 'function') {
+          setTimeout(() => toFocus.focus(), 0);
+        }
+      }
       this.highValueAck.set(null);
       this.errorMsg.set(null);
       this.idempotencyKey =

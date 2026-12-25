@@ -214,7 +214,9 @@ class MockEvalPlannerProvider:
             u_text = last_msg.content.lower()
 
             # Check confirmation turns
-            if "i explicitly confirm" in u_text and "high-value" in u_text:
+            if ("i explicitly confirm" in u_text and "high-value" in u_text) or (
+                u_text.strip() == "i confirm the order"
+            ):
                 tok = self._find_latest_confirmation_token(messages)
                 if tok:
                     return LLMResponse(

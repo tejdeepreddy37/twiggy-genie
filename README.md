@@ -147,11 +147,11 @@ All tests below run against the dedicated isolated local database `twiggy_genie_
 
 | Suite | Command | Recorded Result | Mode / Notes |
 | :--- | :--- | :--- | :--- |
-| Full Backend Suite | `cd backend && PYTHONPATH=.. ./.venv/bin/pytest -q` | **226 passed** | Real PostgreSQL 16 (`twiggy_genie_test`); `conftest.py` isolates `AI_PROVIDER=mock` & `ENABLE_EVAL_ENDPOINTS=false` |
+| Full Backend Suite | `cd backend && PYTHONPATH=.. ./.venv/bin/pytest -q` | **228 passed** | Real PostgreSQL 16 (`twiggy_genie_test`); `conftest.py` isolates `AI_PROVIDER=mock` & `ENABLE_EVAL_ENDPOINTS=false` |
 | Frontend Unit Tests | `cd frontend && NG_CLI_ANALYTICS=false npx ng test --watch=false` | **8 passed** | Vitest + `HttpTestingController` |
-| Frontend Prod Build | `cd frontend && NG_CLI_ANALYTICS=false npm run build` | **Passed** | Outputs `frontend/dist/frontend/browser` (`358.66 kB` initial) |
-| Alembic Migration Check | `cd backend && ./.venv/bin/alembic check` | **Passed** | Revision `c2a1b3d4e5f6` at head; isolated upgrade verified |
-| Official 40-Intent Eval (Mock) | `PYTHONPATH=. ./backend/.venv/bin/python evals/run_eval.py --provider mock --limit 40` | **38/40 passed (95.0%, 0 violations)** | **Offline mock planner mode** exercising `/api/eval/token`, `/api/v1/chat`, MCP tools & DB; `2/2` supplementary safety checks passed |
+| Frontend Prod Build | `cd frontend && NG_CLI_ANALYTICS=false npm run build` | **Passed** | Outputs `frontend/dist/frontend/browser` (`359.13 kB` initial) |
+| Alembic Migration Check | `cd backend && ./.venv/bin/alembic check` | **Passed** | Revision `c2b2c3d4e5f7` at head; isolated upgrade verified |
+| Official 40-Intent Eval (Mock) | `PYTHONPATH=. ./backend/.venv/bin/python evals/run_eval.py --provider mock --limit 40` | **39/40 passed (97.5%, 0 violations)** | **Offline mock planner mode** exercising `/api/eval/token`, `/api/v1/chat`, MCP tools & DB; `2/2` supplementary safety checks passed (Intent #2 skipped preview because Mumbai's first restaurant has 0 Jain dishes) |
 | Official 40-Intent Eval (Live Gemini) | `PYTHONPATH=. ./backend/.venv/bin/python evals/run_eval.py --provider gemini` | **Requires live `GEMINI_API_KEY`** | Live provider evaluation (not run without live API credentials); fails closed (`INFRA_ERROR`) on auth/429/timeout errors |
 
 ### Known Production Limitations

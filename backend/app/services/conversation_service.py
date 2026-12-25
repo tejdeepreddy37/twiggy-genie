@@ -130,6 +130,7 @@ def _session_row_to_out(row: ConversationSession) -> ConversationSessionOut:
         effective_diet=DietType(row.effective_diet) if row.effective_diet else None,
         extra_allergens=list(row.extra_allergens),
         max_budget_paise=row.max_budget_paise,
+        unresolved_allergens=list(row.unresolved_allergens or []),
         uncertain_allergen_reason=row.uncertain_allergen_reason,
         version=row.version,
         expires_at=row.expires_at,

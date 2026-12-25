@@ -18,6 +18,8 @@ class SessionRestrictionUpdate(BaseModel):
     effective_diet: DietType | None = None
     extra_allergens: list[str] = Field(default_factory=list)
     max_budget_paise: StrictInt | None = Field(default=None, gt=0)
+    unresolved_allergens: list[str] = Field(default_factory=list)
+    clarified_allergens: list[str] = Field(default_factory=list)
     uncertain_allergen_reason: str | None = None
     clear_uncertain_allergen: bool = False
 
@@ -32,6 +34,7 @@ class ConversationSessionOut(BaseModel):
     effective_diet: DietType | None
     extra_allergens: list[str]
     max_budget_paise: StrictInt | None
+    unresolved_allergens: list[str] = Field(default_factory=list)
     uncertain_allergen_reason: str | None = None
     version: StrictInt = Field(ge=1)
     expires_at: datetime

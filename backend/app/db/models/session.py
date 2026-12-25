@@ -42,6 +42,10 @@ class ConversationSession(Base):
             "jsonb_typeof(extra_allergens) = 'array'",
             name="ck_conversation_sessions_extra_allergens_array",
         ),
+        CheckConstraint(
+            "jsonb_typeof(unresolved_allergens) = 'array'",
+            name="ck_conversation_sessions_unresolved_allergens_array",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -63,6 +67,12 @@ class ConversationSession(Base):
         server_default=text("'[]'::jsonb"),
     )
     max_budget_paise: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    unresolved_allergens: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
     uncertain_allergen_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     version: Mapped[int] = mapped_column(
         Integer,

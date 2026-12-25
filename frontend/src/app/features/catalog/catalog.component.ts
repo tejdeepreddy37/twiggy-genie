@@ -154,7 +154,7 @@ import { AppStateService } from '../../shared/state/app-state.service';
                       }
                     </div>
                     @if (expandedDishId() === dish.id) {
-                      <div class="dish-detail-drawer">
+                      <div class="dish-detail-drawer" [id]="'dish-drawer-' + dish.id">
                         <span><strong>Dietary:</strong> {{ dish.veg_type }}{{ dish.jain_friendly ? ' · Jain-friendly' : '' }}</span>
                         <span><strong>Spice:</strong> {{ dish.spice_level }}/5</span>
                         <span><strong>Prep time:</strong> {{ dish.prep_minutes }} min</span>
@@ -167,6 +167,8 @@ import { AppStateService } from '../../shared/state/app-state.service';
                     <button
                       type="button"
                       class="btn btn-secondary btn-sm"
+                      [attr.aria-expanded]="expandedDishId() === dish.id"
+                      [attr.aria-controls]="'dish-drawer-' + dish.id"
                       (click)="toggleDishDetails(dish.id)"
                     >
                       {{ expandedDishId() === dish.id ? 'Hide' : 'Details' }}

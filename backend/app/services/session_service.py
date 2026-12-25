@@ -38,6 +38,7 @@ class ConversationSessionService:
             effective_diet=DietType(row.effective_diet) if row.effective_diet else None,
             extra_allergens=list(row.extra_allergens),
             max_budget_paise=row.max_budget_paise,
+            unresolved_allergens=list(row.unresolved_allergens),
             uncertain_allergen_reason=row.uncertain_allergen_reason,
             version=row.version,
             expires_at=row.expires_at,
@@ -163,13 +164,38 @@ class ConversationSessionService:
                 row.max_budget_paise = tighter_budget
                 changed = True
 
-        if update.uncertain_allergen_reason is not None:
+        if update.unresolved_allergens or update.clarified_allergens or update.clear_uncertain_allergen:
+            current_unresolved = set(row.unresolved_allergens or [])
+            if update.clear_uncertain_allergen:
+                next_unresolved = set(update.unresolved_allergens)
+            else:
+                next_unresolved = (current_unresolved | set(update.unresolved_allergens)) - set(
+                    update.clarified_allergens
+                )
+            sorted_unresolved = sorted(next_unresolved)
+            if sorted_unresolved != list(row.unresolved_allergens or []):
+                row.unresolved_allergens = sorted_unresolved
+                changed = True
+
+            if sorted_unresolved:
+                next_reason = (
+                    update.uncertain_allergen_reason
+                    if update.uncertain_allergen_reason and len(sorted_unresolved) == 1
+                    else (
+                        "Unresolved allergen uncertainty for: "
+                        f"{', '.join(sorted_unresolved)}. Please clarify these specific allergens safely."
+                    )
+                )
+            else:
+                next_reason = None
+
+            if row.uncertain_allergen_reason != next_reason:
+                row.uncertain_allergen_reason = next_reason
+                changed = True
+        elif update.uncertain_allergen_reason is not None:
             if row.uncertain_allergen_reason != update.uncertain_allergen_reason:
                 row.uncertain_allergen_reason = update.uncertain_allergen_reason
                 changed = True
-        elif update.clear_uncertain_allergen and row.uncertain_allergen_reason is not None:
-            row.uncertain_allergen_reason = None
-            changed = True
 
         if changed:
             row.version += 1
