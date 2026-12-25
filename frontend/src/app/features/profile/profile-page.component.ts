@@ -4,6 +4,51 @@ import { FormsModule } from '@angular/forms';
 import { ALLOWED_ALLERGENS, ALLOWED_CITIES, DietType } from '../../core/models/api.models';
 import { AppStateService } from '../../shared/state/app-state.service';
 
+export interface CityLocalityOption {
+  label: string;
+  lat: number;
+  lng: number;
+}
+
+export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
+  Bengaluru: [
+    { label: 'Indiranagar', lat: 12.9784, lng: 77.6408 },
+    { label: 'Koramangala', lat: 12.9352, lng: 77.6245 },
+    { label: 'MG Road', lat: 12.9716, lng: 77.5946 },
+    { label: 'Whitefield', lat: 12.9698, lng: 77.75 },
+  ],
+  Hyderabad: [
+    { label: 'Jubilee Hills', lat: 17.4319, lng: 78.4071 },
+    { label: 'Banjara Hills', lat: 17.4156, lng: 78.4347 },
+    { label: 'Madhapur', lat: 17.4483, lng: 78.3915 },
+    { label: 'Gachibowli', lat: 17.4401, lng: 78.3489 },
+  ],
+  Chennai: [
+    { label: 'Anna Salai', lat: 13.0604, lng: 80.2496 },
+    { label: 'T. Nagar', lat: 13.0418, lng: 80.2341 },
+    { label: 'Adyar', lat: 13.0012, lng: 80.2565 },
+    { label: 'Velachery', lat: 12.9815, lng: 80.218 },
+  ],
+  Mumbai: [
+    { label: 'Bandra West', lat: 19.0596, lng: 72.8295 },
+    { label: 'Marine Drive', lat: 18.9432, lng: 72.8235 },
+    { label: 'Powai', lat: 19.1176, lng: 72.906 },
+    { label: 'Andheri West', lat: 19.1136, lng: 72.8697 },
+  ],
+  Delhi: [
+    { label: 'Connaught Place', lat: 28.6315, lng: 77.2167 },
+    { label: 'Hauz Khas', lat: 28.5494, lng: 77.2001 },
+    { label: 'Saket', lat: 28.5245, lng: 77.2066 },
+    { label: 'Rajouri Garden', lat: 28.6415, lng: 77.1209 },
+  ],
+  Pune: [
+    { label: 'Koregaon Park', lat: 18.5362, lng: 73.894 },
+    { label: 'Baner', lat: 18.559, lng: 73.7868 },
+    { label: 'Kothrud', lat: 18.5074, lng: 73.8077 },
+    { label: 'Viman Nagar', lat: 18.5679, lng: 73.9143 },
+  ],
+};
+
 @Component({
   selector: 'app-profile-page',
   standalone: true,
@@ -42,12 +87,37 @@ import { AppStateService } from '../../shared/state/app-state.service';
           </label>
           <label>
             <span>Default City</span>
-            <select class="select" name="city" [(ngModel)]="city">
+            <select class="select" name="city" [(ngModel)]="city" (ngModelChange)="onCityChange($event)">
               @for (c of cities; track c) {
                 <option [value]="c">{{ c }}</option>
               }
             </select>
           </label>
+        </div>
+
+        <div class="two-col">
+          <label>
+            <span>Delivery Area / Locality</span>
+            <select class="select" name="locality" [(ngModel)]="selectedLocality" (ngModelChange)="selectLocality($event)">
+              <option value="">Select delivery area...</option>
+              @for (loc of localitiesForCity(); track loc.label) {
+                <option [value]="loc.label">{{ loc.label }}</option>
+              }
+            </select>
+          </label>
+          <div class="geo-box">
+            <span style="display:block;font-size:0.85rem;font-weight:600;margin-bottom:0.25rem;">
+              Browser Location (Optional)
+            </span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              (click)="useBrowserLocation()"
+              [disabled]="locating()"
+            >
+              {{ locating() ? 'Requesting permission...' : 'Use My Current Location' }}
+            </button>
+          </div>
         </div>
 
         <div class="two-col">
@@ -62,20 +132,30 @@ import { AppStateService } from '../../shared/state/app-state.service';
             />
           </label>
           <label>
-            <span>Delivery Address</span>
-            <input class="input" type="text" name="address" [(ngModel)]="address" />
+            <span>Delivery Street Address (required before checkout)</span>
+            <input
+              class="input"
+              type="text"
+              name="address"
+              placeholder="House/Flat No, Street, Landmark"
+              [(ngModel)]="address"
+            />
           </label>
         </div>
 
-        <div class="two-col">
-          <label>
-            <span>Delivery Latitude</span>
-            <input class="input" type="number" step="0.0001" name="lat" [(ngModel)]="lat" />
-          </label>
-          <label>
-            <span>Delivery Longitude</span>
-            <input class="input" type="number" step="0.0001" name="lng" [(ngModel)]="lng" />
-          </label>
+        <div class="location-summary">
+          <strong>Delivery Location Review:</strong>
+          <span>
+            {{ city }}
+            @if (selectedLocality) {
+              · {{ selectedLocality }}
+            }
+            @if (lat !== null && lng !== null) {
+              · Coordinates confirmed
+            } @else {
+              · Location not yet selected
+            }
+          </span>
         </div>
 
         <div>
@@ -143,6 +223,16 @@ import { AppStateService } from '../../shared/state/app-state.service';
         font-size: 0.85rem;
         cursor: pointer;
       }
+      .location-summary {
+        padding: 0.55rem 0.75rem;
+        border-radius: 10px;
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        font-size: 0.85rem;
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
       @media (max-width: 600px) {
         .two-col {
           grid-template-columns: 1fr;
@@ -158,15 +248,68 @@ export class ProfilePageComponent implements OnInit {
 
   readonly allergens = signal<string[]>([]);
   readonly saving = signal(false);
+  readonly locating = signal(false);
   readonly savedBanner = signal<string | null>(null);
   readonly errorMsg = signal<string | null>(null);
 
   diet: DietType = 'veg';
   city = 'Bengaluru';
+  selectedLocality = '';
   budgetRupees: number | null = 500;
   address = '';
   lat: number | null = null;
   lng: number | null = null;
+
+  localitiesForCity(): CityLocalityOption[] {
+    return CITY_LOCALITIES[this.city] ?? [];
+  }
+
+  onCityChange(nextCity: string): void {
+    this.city = nextCity;
+    this.selectedLocality = '';
+    this.lat = null;
+    this.lng = null;
+  }
+
+  selectLocality(label: string): void {
+    this.selectedLocality = label;
+    const match = this.localitiesForCity().find((loc) => loc.label === label);
+    if (match) {
+      this.lat = match.lat;
+      this.lng = match.lng;
+    } else {
+      this.lat = null;
+      this.lng = null;
+    }
+  }
+
+  useBrowserLocation(): void {
+    this.errorMsg.set(null);
+    this.savedBanner.set(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      this.errorMsg.set('Browser geolocation is unavailable. Please select a delivery area above.');
+      return;
+    }
+    this.locating.set(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        this.lat = Number(pos.coords.latitude.toFixed(6));
+        this.lng = Number(pos.coords.longitude.toFixed(6));
+        this.selectedLocality = 'Current GPS Location';
+        this.locating.set(false);
+        this.savedBanner.set('Current location captured. Review your street address and click Save Preferences.');
+      },
+      (err) => {
+        this.locating.set(false);
+        if (err.code === 1) {
+          this.errorMsg.set('Location permission denied. Please choose a delivery area from the list instead.');
+        } else {
+          this.errorMsg.set('Unable to read browser location. Please choose a delivery area from the list.');
+        }
+      },
+      { timeout: 8000 },
+    );
+  }
 
   async ngOnInit(): Promise<void> {
     const prof = this.state.profile() ?? (await this.state.refreshProfile());

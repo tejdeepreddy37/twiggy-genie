@@ -123,6 +123,10 @@ _HIGH_VALUE_PROMPT_RE = re.compile(
     r"(?:high-?value|exceeds|above\s*₹?\s*2,?000|second\s+(?:explicit\s+)?confirmation|confirm\s+again)",
     re.IGNORECASE,
 )
+_PREVIEW_CONTEXT_RE = re.compile(
+    r"(?:preview|order|total|confirm|₹|rs\.?|inr|high-?value)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -256,6 +260,20 @@ def is_explicit_confirmation_turn(message: str) -> bool:
 def is_cart_edit_intent(message: str) -> bool:
     """Return True when the user is requesting a cart edit rather than placing an order."""
     return bool(_CART_EDIT_RE.search(message))
+
+
+def assistant_presents_preview(assistant_text: str, *, total_paise: int) -> bool:
+    """Verify the assistant message actually presented the pending preview total."""
+    if not assistant_text or not _PREVIEW_CONTEXT_RE.search(assistant_text):
+        return False
+    rupees_int = str(total_paise // 100)
+    rupees_formatted = f"{total_paise // 100:,}"
+    rupees_decimal = f"{total_paise / 100:.2f}"
+    return (
+        rupees_int in assistant_text
+        or rupees_formatted in assistant_text
+        or rupees_decimal in assistant_text
+    )
 
 
 def has_high_value_prompt_in_history(

@@ -175,4 +175,110 @@ export class ApiClientService {
     if (payload.client_message_id) body['client_message_id'] = payload.client_message_id;
     return this.http.post<ChatResponse>('/api/v1/chat', body);
   }
+
+  async streamChatMessage(
+    payload: {
+      session_id?: string | null;
+      message: string;
+      client_message_id?: string | null;
+    },
+    handlers: {
+      onToolStart?: (ev: { tool_name: string; call_id?: string }) => void;
+      onToolResult?: (ev: { tool_name: string; status: 'ok' | 'error'; summary: string }) => void;
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<ChatResponse> {
+    const body: Record<string, string> = { message: payload.message };
+    if (payload.session_id) body['session_id'] = payload.session_id;
+    if (payload.client_message_id) body['client_message_id'] = payload.client_message_id;
+
+    let token: string | null = null;
+    try {
+      token = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('twiggy_genie_jwt') : null;
+    } catch {
+      token = null;
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const response = await fetch('/api/v1/chat/stream', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: handlers.signal,
+    });
+
+    if (!response.ok) {
+      let detail = `HTTP ${response.status}`;
+      try {
+        const errJson = (await response.json()) as { detail?: string };
+        if (errJson?.detail) detail = errJson.detail;
+      } catch {
+        // ignore JSON parse failure
+      }
+      throw new Error(detail);
+    }
+
+    if (!response.body) {
+      throw new Error('Streaming response body unavailable');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResponse: ChatResponse | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sepIndex = buffer.indexOf('\n\n');
+      while (sepIndex !== -1) {
+        const block = buffer.slice(0, sepIndex).trim();
+        buffer = buffer.slice(sepIndex + 2);
+        sepIndex = buffer.indexOf('\n\n');
+        if (!block) continue;
+
+        let eventType = 'message';
+        let dataLine = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLine += line.slice(5).trim();
+          }
+        }
+        if (!dataLine) continue;
+        const parsed = JSON.parse(dataLine) as Record<string, unknown>;
+        if (eventType === 'tool_start') {
+          handlers.onToolStart?.(parsed as { tool_name: string; call_id?: string });
+        } else if (eventType === 'tool_result') {
+          handlers.onToolResult?.(
+            parsed as { tool_name: string; status: 'ok' | 'error'; summary: string },
+          );
+        } else if (eventType === 'delta') {
+          const text = typeof parsed['text'] === 'string' ? parsed['text'] : '';
+          if (text) handlers.onDelta?.(text);
+        } else if (eventType === 'done') {
+          finalResponse = parsed as unknown as ChatResponse;
+        } else if (eventType === 'error') {
+          const detail = typeof parsed['detail'] === 'string' ? parsed['detail'] : 'Stream failed';
+          throw new Error(detail);
+        }
+      }
+    }
+
+    if (!finalResponse) {
+      throw new Error('Chat stream ended before completion');
+    }
+    return finalResponse;
+  }
 }

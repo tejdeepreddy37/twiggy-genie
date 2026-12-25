@@ -280,3 +280,24 @@ def test_eval_rate_limiter_prunes_expired_buckets_and_route_registered_once() ->
     openapi_paths = app.openapi()["paths"]
     assert "/api/eval/token" in openapi_paths
     assert list(openapi_paths["/api/eval/token"].keys()) == ["post"]
+
+
+def test_eval_token_scope_isolation_blocks_user_rest_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Eval-scoped tokens are isolated from standard user-only REST routes."""
+    monkeypatch.setenv("ENABLE_EVAL_ENDPOINTS", "true")
+    get_settings.cache_clear()
+    _eval_rate_limiter.reset()
+
+    with _isolated_eval_schema(engine) as db:
+        with _client_with_isolated_db(db) as client:
+            tok_resp = client.post(
+                "/api/eval/token",
+                json={"diet": "veg", "city": "Bengaluru", "budget": 500},
+            )
+            assert tok_resp.status_code == 200
+            eval_headers = {"Authorization": f"Bearer {tok_resp.json()['token']}"}
+            assert client.get("/api/v1/cart", headers=eval_headers).status_code == 401
+            assert client.get("/api/v1/orders", headers=eval_headers).status_code == 401
+            assert client.get("/profile", headers=eval_headers).status_code == 401

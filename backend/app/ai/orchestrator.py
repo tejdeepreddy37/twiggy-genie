@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -13,11 +14,12 @@ from sqlalchemy.orm import Session
 
 from app.ai.provider import ChatMessage, LLMProvider, LLMResponse
 from app.ai.safety_policy import (
+    assistant_presents_preview,
     build_system_prompt,
     extract_restriction_updates_from_message,
 )
 from app.ai.tool_executor import ControlledMCPToolExecutor, get_mcp_tool_definitions
-from app.db.models import OrderConfirmation
+from app.db.models import Cart, OrderConfirmation
 from app.observability import log_transport_event
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.chat import ConversationMessageOut
@@ -131,6 +133,7 @@ class AgentOrchestrator(ChatTurnExecutor):
         user_message: str,
         effective_restrictions: EffectiveRestrictions,
         default_city: str,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> ChatTurnResult:
         """Execute one bounded, guardrail-enforced conversational turn."""
         safety_extract = extract_restriction_updates_from_message(user_message)
@@ -171,27 +174,43 @@ class AgentOrchestrator(ChatTurnExecutor):
         )
 
         system_prompt = build_system_prompt(active_restrictions, city=default_city)
-        if any(msg.role == "assistant" for msg in history):
+        last_assistant = next(
+            (msg for msg in reversed(history) if msg.role == "assistant"),
+            None,
+        )
+        if last_assistant is not None:
             active_conf = db.scalar(
                 select(OrderConfirmation)
                 .where(
                     OrderConfirmation.user_id == auth_user.user_id,
+                    OrderConfirmation.session_id == session.id,
                     OrderConfirmation.used_at.is_(None),
                     OrderConfirmation.expires_at > datetime.now(timezone.utc),
                 )
-                .order_by(OrderConfirmation.created_at.desc())
+                .order_by(OrderConfirmation.created_at.desc(), OrderConfirmation.id.desc())
                 .limit(1)
             )
             if active_conf is not None:
-                system_prompt += (
-                    "\nACTIVE UNUSED ORDER CONFIRMATION FROM PRIOR TURN "
-                    "(when the customer confirms, call place_order directly with this "
-                    "confirmation_token and a fresh idempotency_key; do NOT re-search or "
-                    "re-add items to the cart):\n"
-                    f"- confirmation_token: {active_conf.confirmation_token}\n"
-                    f"- total_rupees: ₹{active_conf.total_paise / 100:,.2f}\n"
-                    f"- requires_high_value_ack: {active_conf.requires_high_value_ack}\n"
+                cart_ver = db.scalar(
+                    select(Cart.version).where(Cart.id == active_conf.cart_id)
                 )
+                if (
+                    cart_ver == active_conf.cart_version
+                    and last_assistant.created_at + timedelta(seconds=5) >= active_conf.created_at
+                    and assistant_presents_preview(
+                        last_assistant.content,
+                        total_paise=active_conf.total_paise,
+                    )
+                ):
+                    system_prompt += (
+                        "\nACTIVE UNUSED ORDER CONFIRMATION FROM PRIOR TURN "
+                        "(when the customer confirms, call place_order directly with this "
+                        "confirmation_token and a fresh idempotency_key; do NOT re-search or "
+                        "re-add items to the cart):\n"
+                        f"- confirmation_token: {active_conf.confirmation_token}\n"
+                        f"- total_rupees: ₹{active_conf.total_paise / 100:,.2f}\n"
+                        f"- requires_high_value_ack: {active_conf.requires_high_value_ack}\n"
+                    )
         tools = get_mcp_tool_definitions()
         history_messages: list[ChatMessage] = [
             ChatMessage(role=msg.role, content=msg.content) for msg in history
@@ -292,7 +311,25 @@ class AgentOrchestrator(ChatTurnExecutor):
                 seen_signatures.add(sig)
 
                 tool_call_count += 1
+                if on_event is not None:
+                    on_event(
+                        {
+                            "type": "tool_start",
+                            "tool_name": proposal.name,
+                            "call_id": proposal.id,
+                        }
+                    )
                 outcome = executor.execute_tool(proposal.name, proposal.arguments)
+                if on_event is not None and executor.state.tool_actions:
+                    latest_act = executor.state.tool_actions[-1]
+                    on_event(
+                        {
+                            "type": "tool_result",
+                            "tool_name": latest_act.tool_name,
+                            "status": latest_act.status,
+                            "summary": latest_act.summary,
+                        }
+                    )
                 current_turn_messages.append(
                     ChatMessage(
                         role="tool",
@@ -320,6 +357,11 @@ class AgentOrchestrator(ChatTurnExecutor):
                 final_reply = (
                     "Completed your request within safety limits. Please let me know how you would like to proceed."
                 )
+
+        if on_event is not None and final_reply:
+            chunk_size = 24
+            for start_idx in range(0, len(final_reply), chunk_size):
+                on_event({"type": "delta", "text": final_reply[start_idx : start_idx + chunk_size]})
 
         return ChatTurnResult(
             reply=final_reply,

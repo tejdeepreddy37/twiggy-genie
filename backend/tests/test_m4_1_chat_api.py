@@ -484,3 +484,57 @@ def test_malformed_requests_expired_session_and_secret_hygiene(
                 )
             )
             assert remaining_msgs == 0
+
+
+def test_chat_stream_sse_events_auth_and_isolation() -> None:
+    """D2: /api/v1/chat/stream emits progressive deltas, tool events, done, error, and enforces auth/isolation."""
+    import json
+
+    with _isolated_chat_schema(engine) as (db, schema_name):
+        with _client_with_isolated_schema(db, schema_name) as client:
+            # Unauthenticated request rejected
+            assert client.post("/api/v1/chat/stream", json={"message": "Hello"}).status_code == 401
+
+            _, headers_a = _register_and_auth_headers(client, "stream_a@example.com")
+            _, headers_b = _register_and_auth_headers(client, "stream_b@example.com")
+
+            # Stream a valid turn
+            with client.stream(
+                "POST",
+                "/api/v1/chat/stream",
+                headers=headers_a,
+                json={"message": "Hello Twiggy Genie, help me order veg food"},
+            ) as resp:
+                assert resp.status_code == 200
+                assert "text/event-stream" in resp.headers.get("content-type", "")
+                raw_text = "".join(resp.iter_text())
+
+            events: list[tuple[str, dict]] = []
+            for block in raw_text.strip().split("\n\n"):
+                ev_name = "message"
+                ev_data = {}
+                for line in block.splitlines():
+                    if line.startswith("event: "):
+                        ev_name = line[7:].strip()
+                    elif line.startswith("data: "):
+                        ev_data = json.loads(line[6:])
+                events.append((ev_name, ev_data))
+
+            event_types = [e[0] for e in events]
+            assert "delta" in event_types
+            assert event_types[-1] == "done"
+            done_payload = events[-1][1]
+            session_id = done_payload["session_id"]
+            assert "".join(e[1]["text"] for e in events if e[0] == "delta") == done_payload["reply"]
+
+            # Cross-user stream attempt on User A's session emits error event cleanly
+            with client.stream(
+                "POST",
+                "/api/v1/chat/stream",
+                headers=headers_b,
+                json={"session_id": session_id, "message": "Hijack"},
+            ) as cross_resp:
+                assert cross_resp.status_code == 200
+                cross_text = "".join(cross_resp.iter_text())
+            assert "event: error" in cross_text
+            assert "SESSION_NOT_FOUND" in cross_text

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from dataclasses import dataclass, field
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
@@ -432,6 +433,7 @@ class ConversationService:
         request: ChatRequest,
         *,
         turn_executor: ChatTurnExecutor | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
         now: datetime | None = None,
     ) -> ChatResponse:
         """Execute and persist one conversation turn with strict ownership and deduplication."""
@@ -526,15 +528,21 @@ class ConversationService:
         )
         session_out = _session_row_to_out(session_row)
         executor = turn_executor or self._default_executor
-        turn_result = executor.execute_turn(
-            db=db,
-            auth_user=auth_user,
-            session=session_out,
-            history=history,
-            user_message=request.message,
-            effective_restrictions=effective,
-            default_city=profile_row.default_city,
-        )
+        exec_kwargs: dict[str, Any] = {
+            "db": db,
+            "auth_user": auth_user,
+            "session": session_out,
+            "history": history,
+            "user_message": request.message,
+            "effective_restrictions": effective,
+            "default_city": profile_row.default_city,
+        }
+        if on_event is not None and hasattr(executor, "execute_turn"):
+            import inspect
+
+            if "on_event" in inspect.signature(executor.execute_turn).parameters:
+                exec_kwargs["on_event"] = on_event
+        turn_result = executor.execute_turn(**exec_kwargs)
 
         # Re-read locked session version in case turn_executor tightened session restrictions
         db.refresh(session_row)

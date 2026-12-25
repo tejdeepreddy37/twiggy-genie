@@ -656,3 +656,200 @@ def test_comma_formatted_rupee_budget_extraction() -> None:
     for bad in ("under 1,50", "under 1,5000", "under ₹500.123", "arrives under 30 minutes", "under 5 km", "order 10 biryanis"):
         res_bad = extract_restriction_updates_from_message(bad)
         assert res_bad.session_update is None, f"Unexpected extraction for {bad!r}"
+
+
+def test_d1_pending_confirmation_binding_all_six_scenarios() -> None:
+    """D1: Unrelated question, cart edit, superseded preview, valid confirm, repeat, and cross-user."""
+    with _isolated_m44_schema(engine) as db:
+        db.begin()
+        _seed_safety_catalog(db)
+        user_a = _create_safety_user(db, diet=DietType.VEG, budget_paise=500_000)
+        user_b = _create_safety_user(db, diet=DietType.VEG, budget_paise=500_000)
+        db.commit()
+
+        llm = MockLLMProvider(
+            scripted_responses=[
+                # Turn 1: add D0001 (₹250) and preview -> tok_1
+                LLMResponse(
+                    tool_calls=[ToolCallProposal(id="d1-1", name="add_to_cart", arguments={"dish_id": "D0001", "quantity": 1})],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(
+                    tool_calls=[ToolCallProposal(id="d1-2", name="preview_order", arguments={})],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Preview ready: Dal Tadka total ₹250.00. Confirm?", finish_reason="stop"),
+            ]
+        )
+        svc = ConversationService(default_executor=AgentOrchestrator(llm_provider=llm))
+        t1 = _run_turn(db, svc, user_a, ChatRequest(message="Add Dal Tadka and preview"))
+        tok_1 = t1.preview["confirmation_token"]
+        sid = t1.session_id
+
+        # Scenario 1: Unrelated drinks question -> "yes" -> MUST be rejected!
+        llm._queue.extend(
+            [
+                LLMResponse(text="We also have mango lassi for ₹120. Want to see drinks?", finish_reason="stop"),
+                LLMResponse(
+                    tool_calls=[
+                        ToolCallProposal(
+                            id="d1-unrel",
+                            name="place_order",
+                            arguments={"confirmation_token": tok_1, "idempotency_key": "k-unrel"},
+                        )
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Please preview again before confirming.", finish_reason="stop"),
+            ]
+        )
+        _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Do you have cold drinks?"))
+        unrel_yes = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="yes"))
+        assert unrel_yes.tool_actions[0].status == "error"
+        assert "CONFIRMATION_REQUIRED" in (unrel_yes.tool_actions[0].summary or "")
+        assert db.scalar(select(func.count(Order.id))) == 0
+
+        # Scenario 2: Re-preview tok_2, then cart edit -> "yes" on tok_2 -> rejected (CART_MODIFIED)
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[ToolCallProposal(id="d1-p2", name="preview_order", arguments={})],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Preview ready: total ₹250.00. Confirm?", finish_reason="stop"),
+            ]
+        )
+        t_prev2 = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Preview my cart"))
+        tok_2 = t_prev2.preview["confirmation_token"]
+
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[ToolCallProposal(id="d1-edit", name="add_to_cart", arguments={"dish_id": "D0001", "quantity": 1})],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Updated Dal Tadka to ₹500.00. Should I preview?", finish_reason="stop"),
+                LLMResponse(
+                    tool_calls=[
+                        ToolCallProposal(
+                            id="d1-stale-edit",
+                            name="place_order",
+                            arguments={"confirmation_token": tok_2, "idempotency_key": "k-edit"},
+                        )
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Cart changed after preview.", finish_reason="stop"),
+            ]
+        )
+        _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Make it 2 Dal Tadka"))
+        edit_yes = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="yes"))
+        assert edit_yes.tool_actions[0].status == "error"
+        assert "CART_MODIFIED" in (edit_yes.tool_actions[0].summary or "")
+        assert db.scalar(select(func.count(Order.id))) == 0
+
+        # Scenario 3: New preview tok_3 -> try old tok_1 -> rejected (CONFIRMATION_SUPERSEDED / CART_MODIFIED)
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[ToolCallProposal(id="d1-p3", name="preview_order", arguments={})],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Latest preview: 2x Dal Tadka total ₹500.00. Confirm?", finish_reason="stop"),
+            ]
+        )
+        t_prev3 = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Preview again"))
+        tok_3 = t_prev3.preview["confirmation_token"]
+
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[
+                        ToolCallProposal(
+                            id="d1-old-tok",
+                            name="place_order",
+                            arguments={"confirmation_token": tok_1, "idempotency_key": "k-old"},
+                        )
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="That preview was superseded.", finish_reason="stop"),
+            ]
+        )
+        old_try = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="yes"))
+        assert old_try.tool_actions[0].status == "error"
+        assert "CONFIRMATION_SUPERSEDED" in (old_try.tool_actions[0].summary or "")
+        assert db.scalar(select(func.count(Order.id))) == 0
+
+        # Scenario 6: Cross-user attempt (user_b tries tok_3) -> rejected
+        llm._queue.extend(
+            [
+                LLMResponse(text="Preview ready: total ₹500.00.", finish_reason="stop"),
+                LLMResponse(
+                    tool_calls=[
+                        ToolCallProposal(
+                            id="d1-cross",
+                            name="place_order",
+                            arguments={"confirmation_token": tok_3, "idempotency_key": "k-cross"},
+                        )
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Invalid confirmation.", finish_reason="stop"),
+            ]
+        )
+        t_b = _run_turn(db, svc, user_b, ChatRequest(message="Hi"))
+        cross_res = _run_turn(db, svc, user_b, ChatRequest(session_id=t_b.session_id, message="yes"))
+        assert cross_res.tool_actions[0].status == "error"
+        assert db.scalar(select(func.count(Order.id))) == 0
+
+        # Scenario 4: Re-present tok_3 and explicit confirm -> accepted (1 order)
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[ToolCallProposal(id="d1-p4", name="preview_order", arguments={})],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Latest preview: 2x Dal Tadka total ₹500.00. Confirm?", finish_reason="stop"),
+            ]
+        )
+        t_prev4 = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Preview my order"))
+        tok_4 = t_prev4.preview["confirmation_token"]
+
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[
+                        ToolCallProposal(
+                            id="d1-ok",
+                            name="place_order",
+                            arguments={"confirmation_token": tok_4, "idempotency_key": "k-valid-4"},
+                        )
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Order placed!", finish_reason="stop"),
+            ]
+        )
+        ok_res = _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Yes, confirm order"))
+        assert ok_res.tool_actions[0].status == "ok"
+        assert db.scalar(select(func.count(Order.id))) == 1
+
+        # Scenario 5: Repeated valid confirmation does not create duplicate orders
+        llm._queue.extend(
+            [
+                LLMResponse(
+                    tool_calls=[
+                        ToolCallProposal(
+                            id="d1-dup",
+                            name="place_order",
+                            arguments={"confirmation_token": tok_4, "idempotency_key": "k-valid-4"},
+                        )
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(text="Already placed.", finish_reason="stop"),
+            ]
+        )
+        _run_turn(db, svc, user_a, ChatRequest(session_id=sid, message="Yes, confirm order"))
+        assert db.scalar(select(func.count(Order.id))) == 1

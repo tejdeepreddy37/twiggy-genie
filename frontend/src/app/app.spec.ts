@@ -9,8 +9,27 @@ import { CartPanelComponent } from './features/cart/cart-panel.component';
 import { CatalogPageComponent } from './features/catalog/catalog.component';
 import { ConfirmationModalComponent } from './shared/components/confirmation-modal.component';
 import { AuthPageComponent } from './features/auth/auth-page.component';
+import { ProfilePageComponent } from './features/profile/profile-page.component';
 import { PaiseToRupeesPipe } from './shared/pipes/paise-to-rupees.pipe';
 import { AppStateService } from './shared/state/app-state.service';
+import { ALLOWED_CITIES } from './core/models/api.models';
+
+function makeSseStream(events: Array<{ event: string; data: unknown }>): Response {
+  const payload = events
+    .map((e) => `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`)
+    .join('');
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(payload));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
 
 function makePreview(overrides: Partial<OrderPreviewResponse> = {}): OrderPreviewResponse {
   return {
@@ -52,6 +71,7 @@ describe('Twiggy Genie Frontend', () => {
         CartPanelComponent,
         CatalogPageComponent,
         AuthPageComponent,
+        ProfilePageComponent,
       ],
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
@@ -98,118 +118,133 @@ describe('Twiggy Genie Frontend', () => {
     httpMock.verify();
   });
 
-  it('sends chat turns with client_message_id and reuses same ID on retry after failure', async () => {
+  it('sends chat turns with client_message_id via SSE stream and reuses same ID on retry after failure', async () => {
     const httpMock = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(GenieChatComponent);
     fixture.detectChanges();
 
     const comp = fixture.componentInstance;
     comp.draft = 'Search veg dosas';
-    const sendPromise = comp.send();
 
-    const req1 = httpMock.expectOne('/api/v1/chat');
-    const firstClientId = req1.request.body.client_message_id;
-    expect(typeof firstClientId).toBe('string');
-    req1.flush({ detail: 'Temporary network glitch' }, { status: 503, statusText: 'Service Unavailable' });
-    await sendPromise;
-    fixture.detectChanges();
-
-    expect(comp.failedDraft()?.clientMessageId).toBe(firstClientId);
-
-    const retryPromise = comp.retryLastFailed();
-    const req2 = httpMock.expectOne('/api/v1/chat');
-    expect(req2.request.body.client_message_id).toBe(firstClientId);
-    req2.flush({
-      api_version: 'v1',
-      session_id: '22222222-2222-2222-2222-222222222222',
-      session_version: 1,
-      user_message_id: '33333333-3333-3333-3333-333333333333',
-      assistant_message_id: '44444444-4444-4444-4444-444444444444',
-      sequence_no: 2,
-      reply: 'Found Green Leaf restaurant.',
-      tool_actions: [{ tool_name: 'search_restaurants', status: 'ok', summary: 'Found 1 restaurant(s)' }],
-      preview: null,
-      cart: null,
-      usage: { input_tokens: 15, output_tokens: 8 },
-      effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
-      deduplicated: false,
-    });
-
-    // Allow async continuation after sendChatMessage resolves to enqueue refreshCart + Promise.all
-    await Promise.resolve();
-    await Promise.resolve();
-
-    httpMock.expectOne('/api/v1/cart').flush({
-      cart_id: '55555555-5555-5555-5555-555555555555',
-      version: 1,
-      restaurant_id: null,
-      restaurant: null,
-      items: [],
-      total_paise: 0,
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    httpMock.expectOne('/api/v1/conversations?limit=25&offset=0').flush({
-      items: [],
-      total: 0,
-      limit: 25,
-      offset: 0,
-      has_more: false,
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    httpMock
-      .expectOne('/api/v1/conversations/22222222-2222-2222-2222-222222222222?limit=50&offset=0')
-      .flush({
-        session: {
-          id: '22222222-2222-2222-2222-222222222222',
-          user_id: '66666666-6666-6666-6666-666666666666',
-          effective_diet: null,
-          extra_allergens: [],
-          max_budget_paise: null,
-          version: 1,
-          expires_at: '2026-12-23T20:30:00Z',
-          updated_at: '2026-12-23T18:30:00Z',
-        },
-        effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
-        messages: [
-          {
-            id: '33333333-3333-3333-3333-333333333333',
+    const seenClientIds: string[] = [];
+    const origFetch = globalThis.fetch;
+    let callCount = 0;
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      callCount += 1;
+      const body = JSON.parse(String(init?.body || '{}'));
+      seenClientIds.push(body.client_message_id);
+      if (callCount === 1) {
+        return new Response(JSON.stringify({ detail: 'Temporary network glitch' }), { status: 503 });
+      }
+      return makeSseStream([
+        { event: 'tool_start', data: { tool_name: 'search_restaurants', call_id: 'c1' } },
+        { event: 'tool_result', data: { tool_name: 'search_restaurants', status: 'ok', summary: 'Found 1 restaurant(s)' } },
+        { event: 'delta', data: { text: 'Found Green ' } },
+        { event: 'delta', data: { text: 'Leaf restaurant.' } },
+        {
+          event: 'done',
+          data: {
+            api_version: 'v1',
             session_id: '22222222-2222-2222-2222-222222222222',
-            sequence_no: 1,
-            role: 'user',
-            content: 'Search veg dosas',
-            client_message_id: firstClientId,
-            created_at: '2026-12-23T18:30:00Z',
-          },
-          {
-            id: '44444444-4444-4444-4444-444444444444',
-            session_id: '22222222-2222-2222-2222-222222222222',
+            session_version: 1,
+            user_message_id: '33333333-3333-3333-3333-333333333333',
+            assistant_message_id: '44444444-4444-4444-4444-444444444444',
             sequence_no: 2,
-            role: 'assistant',
-            content: 'Found Green Leaf restaurant.',
-            client_message_id: null,
-            created_at: '2026-12-23T18:30:01Z',
+            reply: 'Found Green Leaf restaurant.',
+            tool_actions: [{ tool_name: 'search_restaurants', status: 'ok', summary: 'Found 1 restaurant(s)' }],
+            preview: null,
+            cart: null,
+            usage: { input_tokens: 15, output_tokens: 8 },
+            effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
+            deduplicated: false,
           },
-        ],
-        total_messages: 2,
-        limit: 50,
+        },
+      ]);
+    }) as typeof fetch;
+
+    try {
+      await comp.send();
+      fixture.detectChanges();
+
+      expect(typeof seenClientIds[0]).toBe('string');
+      expect(comp.failedDraft()?.clientMessageId).toBe(seenClientIds[0]);
+
+      const retryPromise = comp.retryLastFailed();
+      await new Promise((r) => setTimeout(r, 0));
+
+      httpMock.expectOne('/api/v1/cart').flush({
+        cart_id: '55555555-5555-5555-5555-555555555555',
+        version: 1,
+        restaurant_id: null,
+        restaurant: null,
+        items: [],
+        total_paise: 0,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+
+      httpMock.expectOne('/api/v1/conversations?limit=25&offset=0').flush({
+        items: [],
+        total: 0,
+        limit: 25,
         offset: 0,
         has_more: false,
       });
-    httpMock.expectOne('/api/v1/orders').flush({ items: [], total: 0 });
+      await new Promise((r) => setTimeout(r, 0));
 
-    await retryPromise;
-    fixture.detectChanges();
+      httpMock
+        .expectOne('/api/v1/conversations/22222222-2222-2222-2222-222222222222?limit=50&offset=0')
+        .flush({
+          session: {
+            id: '22222222-2222-2222-2222-222222222222',
+            user_id: '66666666-6666-6666-6666-666666666666',
+            effective_diet: null,
+            extra_allergens: [],
+            max_budget_paise: null,
+            version: 1,
+            expires_at: '2026-12-23T20:30:00Z',
+            updated_at: '2026-12-23T18:30:00Z',
+          },
+          effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
+          messages: [
+            {
+              id: '33333333-3333-3333-3333-333333333333',
+              session_id: '22222222-2222-2222-2222-222222222222',
+              sequence_no: 1,
+              role: 'user',
+              content: 'Search veg dosas',
+              client_message_id: seenClientIds[0],
+              created_at: '2026-12-23T18:30:00Z',
+            },
+            {
+              id: '44444444-4444-4444-4444-444444444444',
+              session_id: '22222222-2222-2222-2222-222222222222',
+              sequence_no: 2,
+              role: 'assistant',
+              content: 'Found Green Leaf restaurant.',
+              client_message_id: null,
+              created_at: '2026-12-23T18:30:01Z',
+            },
+          ],
+          total_messages: 2,
+          limit: 50,
+          offset: 0,
+          has_more: false,
+        });
+      httpMock.expectOne('/api/v1/orders').flush({ items: [], total: 0 });
 
-    expect(comp.latestTrace()?.toolActions[0].tool_name).toBe('search_restaurants');
-    expect(comp.messages().length).toBe(2);
-    httpMock.verify();
+      await retryPromise;
+      fixture.detectChanges();
+
+      expect(seenClientIds[1]).toBe(seenClientIds[0]);
+      expect(comp.latestTrace()?.toolActions[0].tool_name).toBe('search_restaurants');
+      expect(comp.messages().length).toBe(2);
+      httpMock.verify();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
-  it('clears pendingPreview when place_order succeeds via Genie Chat', async () => {
+  it('clears pendingPreview when place_order succeeds via Genie Chat SSE', async () => {
     const httpMock = TestBed.inject(HttpTestingController);
     const fixture = TestBed.createComponent(GenieChatComponent);
     const comp = fixture.componentInstance;
@@ -217,68 +252,78 @@ describe('Twiggy Genie Frontend', () => {
     comp.draft = 'Yes, confirm my order';
     fixture.detectChanges();
 
-    const p = comp.send();
-    httpMock.expectOne('/api/v1/chat').flush({
-      api_version: 'v1',
-      session_id: '22222222-2222-2222-2222-222222222222',
-      session_version: 1,
-      user_message_id: '33333333-3333-3333-3333-333333333333',
-      assistant_message_id: '44444444-4444-4444-4444-444444444444',
-      sequence_no: 2,
-      reply: 'Order placed!',
-      tool_actions: [{ tool_name: 'place_order', status: 'ok', summary: 'Order ORD-1 PLACED' }],
-      preview: null,
-      cart: null,
-      usage: { input_tokens: 10, output_tokens: 5 },
-      effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
-      deduplicated: false,
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-    httpMock.expectOne('/api/v1/cart').flush({
-      cart_id: '55555555-5555-5555-5555-555555555555',
-      version: 2,
-      restaurant_id: null,
-      restaurant: null,
-      items: [],
-      total_paise: 0,
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-    httpMock.expectOne('/api/v1/conversations?limit=25&offset=0').flush({
-      items: [],
-      total: 0,
-      limit: 25,
-      offset: 0,
-      has_more: false,
-    });
-    await Promise.resolve();
-    await Promise.resolve();
-    httpMock
-      .expectOne('/api/v1/conversations/22222222-2222-2222-2222-222222222222?limit=50&offset=0')
-      .flush({
-        session: {
-          id: '22222222-2222-2222-2222-222222222222',
-          user_id: '66666666-6666-6666-6666-666666666666',
-          effective_diet: null,
-          extra_allergens: [],
-          max_budget_paise: null,
-          version: 1,
-          expires_at: '2026-12-23T20:30:00Z',
-          updated_at: '2026-12-23T18:30:00Z',
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      makeSseStream([
+        { event: 'delta', data: { text: 'Order placed!' } },
+        {
+          event: 'done',
+          data: {
+            api_version: 'v1',
+            session_id: '22222222-2222-2222-2222-222222222222',
+            session_version: 1,
+            user_message_id: '33333333-3333-3333-3333-333333333333',
+            assistant_message_id: '44444444-4444-4444-4444-444444444444',
+            sequence_no: 2,
+            reply: 'Order placed!',
+            tool_actions: [{ tool_name: 'place_order', status: 'ok', summary: 'Order ORD-1 PLACED' }],
+            preview: null,
+            cart: null,
+            usage: { input_tokens: 10, output_tokens: 5 },
+            effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
+            deduplicated: false,
+          },
         },
-        effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
-        messages: [],
-        total_messages: 0,
-        limit: 50,
+      ])) as typeof fetch;
+
+    try {
+      const p = comp.send();
+      await new Promise((r) => setTimeout(r, 0));
+      httpMock.expectOne('/api/v1/cart').flush({
+        cart_id: '55555555-5555-5555-5555-555555555555',
+        version: 2,
+        restaurant_id: null,
+        restaurant: null,
+        items: [],
+        total_paise: 0,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+      httpMock.expectOne('/api/v1/conversations?limit=25&offset=0').flush({
+        items: [],
+        total: 0,
+        limit: 25,
         offset: 0,
         has_more: false,
       });
-    httpMock.expectOne('/api/v1/orders').flush({ items: [], total: 0 });
-    await p;
+      await new Promise((r) => setTimeout(r, 0));
+      httpMock
+        .expectOne('/api/v1/conversations/22222222-2222-2222-2222-222222222222?limit=50&offset=0')
+        .flush({
+          session: {
+            id: '22222222-2222-2222-2222-222222222222',
+            user_id: '66666666-6666-6666-6666-666666666666',
+            effective_diet: null,
+            extra_allergens: [],
+            max_budget_paise: null,
+            version: 1,
+            expires_at: '2026-12-23T20:30:00Z',
+            updated_at: '2026-12-23T18:30:00Z',
+          },
+          effective_restrictions: { diet: 'veg', allergens: [], max_budget_paise: 50000 },
+          messages: [],
+          total_messages: 0,
+          limit: 50,
+          offset: 0,
+          has_more: false,
+        });
+      httpMock.expectOne('/api/v1/orders').flush({ items: [], total: 0 });
+      await p;
 
-    expect(comp.state.pendingPreview()).toBeNull();
-    httpMock.verify();
+      expect(comp.state.pendingPreview()).toBeNull();
+      httpMock.verify();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 
   it('invalidates pendingPreview on cart edits, clearCart, addToCart, and session switching', async () => {
@@ -482,5 +527,49 @@ describe('Twiggy Genie Frontend', () => {
     });
     await submitPromise;
     httpMock.verify();
+  });
+
+  it('D4: supports all 6 cities in location picker, blocks blank-address checkout, and handles geolocation denial', async () => {
+    const profFixture = TestBed.createComponent(ProfilePageComponent);
+    const profComp = profFixture.componentInstance;
+
+    for (const c of ALLOWED_CITIES) {
+      profComp.onCityChange(c);
+      const locs = profComp.localitiesForCity();
+      expect(locs.length).toBeGreaterThan(0);
+      profComp.selectLocality(locs[0].label);
+      expect(profComp.lat).toBe(locs[0].lat);
+      expect(profComp.lng).toBe(locs[0].lng);
+      expect(profComp.address).toBe(''); // Never silently populates street address
+    }
+
+    // Geolocation permission denied
+    const origGeo = navigator.geolocation;
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: {
+        getCurrentPosition: (_ok: PositionCallback, err: PositionErrorCallback) =>
+          err({ code: 1, message: 'User denied', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as GeolocationPositionError),
+      },
+    });
+    profComp.useBrowserLocation();
+    expect(profComp.errorMsg()).toContain('permission denied');
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: origGeo });
+
+    // CartPanelComponent blocks checkout preview when address or location is missing
+    const cartFixture = TestBed.createComponent(CartPanelComponent);
+    const cartComp = cartFixture.componentInstance;
+    cartComp.state.profile.set({
+      diet: 'veg',
+      allergens: [],
+      default_budget_paise: 50000,
+      default_city: 'Bengaluru',
+      default_address: null,
+      default_lat: null,
+      default_lng: null,
+      version: 1,
+    });
+    await cartComp.previewCheckout();
+    expect(cartComp.errorMsg()).toContain('Delivery address and location are required');
   });
 });

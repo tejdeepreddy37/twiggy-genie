@@ -187,18 +187,21 @@ export class CartPanelComponent {
 
   async previewCheckout(): Promise<void> {
     if (this.busy()) return;
+    const prof = this.state.profile();
+    if (!prof?.default_address?.trim() || prof.default_lat == null || prof.default_lng == null) {
+      this.errorMsg.set(
+        'Delivery address and location are required before checkout. Please set them in Profile first.',
+      );
+      return;
+    }
     this.busy.set(true);
     this.errorMsg.set(null);
     try {
-      const prof = this.state.profile();
-      const payload =
-        prof?.default_address && prof.default_lat != null && prof.default_lng != null
-          ? {
-              delivery_address: prof.default_address,
-              delivery_lat: prof.default_lat,
-              delivery_lng: prof.default_lng,
-            }
-          : {};
+      const payload = {
+        delivery_address: prof.default_address.trim(),
+        delivery_lat: prof.default_lat,
+        delivery_lng: prof.default_lng,
+      };
       const preview = await firstValueFrom(this.api.previewOrder(payload));
       this.state.pendingPreview.set(preview);
       this.previewReady.emit(preview);

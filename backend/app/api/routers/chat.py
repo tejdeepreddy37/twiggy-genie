@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import queue
+import threading
+from collections.abc import AsyncGenerator, Callable
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_chat_user, get_conversation_service, get_db_tx
+from app.api.deps import (
+    get_chat_user,
+    get_conversation_service,
+    get_db_session_factory,
+    get_db_tx,
+)
+from app.services.exceptions import DomainError
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.chat import (
     ChatRequest,
@@ -105,3 +118,98 @@ def post_chat_turn(
     result = conversation_service.process_chat_turn(db, chat_user, payload)
     db.commit()
     return result
+
+
+def _format_sse(event_type: str, data: dict[str, Any]) -> str:
+    return f"event: {event_type}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
+
+
+@router.post(
+    "/chat/stream",
+    status_code=status.HTTP_200_OK,
+)
+async def stream_chat_turn(
+    request: Request,
+    payload: ChatRequest,
+    chat_user: AuthenticatedUser = Depends(get_chat_user),
+    session_factory: Callable[[], Session] = Depends(get_db_session_factory),
+    conversation_service: ConversationService = Depends(get_conversation_service),
+) -> StreamingResponse:
+    """Stream tool events, progressive text deltas, and final ChatResponse via SSE."""
+    event_queue: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
+    cancelled = threading.Event()
+
+    def _on_event(evt: dict[str, Any]) -> None:
+        if cancelled.is_set():
+            return
+        evt_type = str(evt.get("type", "message"))
+        data = {k: v for k, v in evt.items() if k != "type"}
+        event_queue.put((evt_type, data))
+
+    def _worker() -> None:
+        db = session_factory()
+        try:
+            db.begin()
+            res = conversation_service.process_chat_turn(
+                db,
+                chat_user,
+                payload,
+                on_event=_on_event,
+            )
+            if cancelled.is_set():
+                if db.in_transaction():
+                    db.rollback()
+                return
+            if db.in_transaction():
+                db.commit()
+            if res.deduplicated and res.reply:
+                for idx in range(0, len(res.reply), 24):
+                    event_queue.put(("delta", {"text": res.reply[idx : idx + 24]}))
+            event_queue.put(("done", res.model_dump(mode="json")))
+        except DomainError as exc:
+            if db.in_transaction():
+                db.rollback()
+            event_queue.put(("error", {"code": exc.code, "detail": exc.message}))
+        except Exception:
+            if db.in_transaction():
+                db.rollback()
+            event_queue.put(
+                ("error", {"code": "INTERNAL_ERROR", "detail": "Chat stream failed safely."})
+            )
+        finally:
+            db.close()
+            event_queue.put(None)
+
+    worker_task = asyncio.create_task(asyncio.to_thread(_worker))
+
+    async def _event_stream() -> AsyncGenerator[str, None]:
+        try:
+            while True:
+                if await request.is_disconnected():
+                    cancelled.set()
+                    break
+                try:
+                    item = event_queue.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.01)
+                    continue
+                if item is None:
+                    break
+                evt_type, data = item
+                yield _format_sse(evt_type, data)
+        finally:
+            cancelled.set()
+            try:
+                await worker_task
+            except Exception:
+                pass
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

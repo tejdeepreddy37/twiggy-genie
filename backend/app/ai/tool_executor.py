@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -14,12 +15,13 @@ from sqlalchemy.orm import Session
 
 from app.ai.provider import ToolDefinition
 from app.ai.safety_policy import (
+    assistant_presents_preview,
     has_high_value_prompt_in_history,
     is_cart_edit_intent,
     is_explicit_confirmation_turn,
     sanitize_catalog_result_for_llm,
 )
-from app.db.models import OrderConfirmation, UserProfile
+from app.db.models import Cart, OrderConfirmation, UserProfile
 from app.observability import log_transport_event
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.chat import ChatToolActionOut, ConversationMessageOut
@@ -115,6 +117,12 @@ class ControlledMCPToolExecutor:
                 return msg.content
         return None
 
+    def _last_assistant_message(self) -> ConversationMessageOut | None:
+        for msg in reversed(self._history):
+            if msg.role == "assistant":
+                return msg
+        return None
+
     def _prior_assistant_messages(self, *, since: object | None = None) -> list[str]:
         if since is None:
             return [msg.content for msg in self._history if msg.role == "assistant"]
@@ -161,7 +169,8 @@ class ControlledMCPToolExecutor:
                 "CONFIRMATION_REQUIRED",
                 "You must present the previewed cart and total rupee price and wait for explicit confirmation.",
             )
-        if not self._prior_assistant_messages():
+        last_assistant = self._last_assistant_message()
+        if last_assistant is None:
             return (
                 "CONFIRMATION_REQUIRED",
                 "Cannot place an order before presenting a preview to the customer.",
@@ -184,10 +193,59 @@ class ControlledMCPToolExecutor:
         if conf is None or conf.used_at is not None:
             return None  # Let OrderService raise canonical invalid/used confirmation error
 
+        if conf.session_id is not None and conf.session_id != self._session_id:
+            return (
+                "CONFIRMATION_SESSION_MISMATCH",
+                "Confirmation token belongs to a different conversation session.",
+            )
+
+        latest_conf_id = self._db.scalar(
+            select(OrderConfirmation.id)
+            .where(
+                OrderConfirmation.user_id == self._auth_user.user_id,
+                OrderConfirmation.cart_id == conf.cart_id,
+                OrderConfirmation.used_at.is_(None),
+            )
+            .order_by(OrderConfirmation.created_at.desc(), OrderConfirmation.id.desc())
+            .limit(1)
+        )
+        if latest_conf_id is not None and latest_conf_id != conf.id:
+            return (
+                "CONFIRMATION_SUPERSEDED",
+                "A newer order preview exists; please confirm the latest preview.",
+            )
+
+        cart_version = self._db.scalar(
+            select(Cart.version)
+            .where(Cart.id == conf.cart_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        if cart_version is None or cart_version != conf.cart_version:
+            return (
+                "CART_MODIFIED",
+                "Cart was modified after the preview; please preview your order again.",
+            )
+
+        conf_created = conf.created_at
+        last_asst_created = last_assistant.created_at
+        if conf_created.tzinfo is not None and last_asst_created.tzinfo is None:
+            last_asst_created = last_asst_created.replace(tzinfo=conf_created.tzinfo)
+        elif conf_created.tzinfo is None and last_asst_created.tzinfo is not None:
+            conf_created = conf_created.replace(tzinfo=last_asst_created.tzinfo)
+
+        if last_asst_created + timedelta(seconds=5) < conf_created or not assistant_presents_preview(
+            last_assistant.content,
+            total_paise=conf.total_paise,
+        ):
+            return (
+                "CONFIRMATION_REQUIRED",
+                "The latest assistant response did not present this pending order preview; please preview again before confirming.",
+            )
+
         if conf.requires_high_value_ack and conf.high_value_ack_granted_at is None:
-            prior_assistant = self._prior_assistant_messages(since=conf.created_at)
             prompted = has_high_value_prompt_in_history(
-                prior_assistant,
+                [last_assistant.content],
                 total_paise=conf.total_paise,
             )
             prev_user = self._last_user_message_before_current()

@@ -65,7 +65,7 @@ flowchart LR
    - Unverified `delivery_address` overrides not originating from the user's profile or messages are blocked (`UNTRUSTED_ADDRESS_OVERRIDE`).
    - Allergens stated in natural language tighten `conversation_sessions` pre-tool; unrecognized/uncertain allergens fail closed (`UNCERTAIN_ALLERGEN_STATE`).
 5. **Non-Streaming Reliability Decision:**
-   - `POST /api/v1/chat` uses transactional request/response JSON with visible tool traces and safe retry deduplication rather than experimental SSE token streaming, keeping write ordering, error boundaries, and confirmation checks deterministic.
+   - `POST /api/v1/chat` & `POST /api/v1/chat/stream` (SSE) uses transactional request/response JSON with visible tool traces and safe retry deduplication rather than experimental SSE token streaming, keeping write ordering, error boundaries, and confirmation checks deterministic.
 
 ---
 
@@ -85,7 +85,7 @@ flowchart LR
 | `POST /api/v1/order-confirmations/{token}/acknowledge-high-value` | `user` | Server-recorded high-value (`> ₹2,000`) second acknowledgement |
 | `GET /api/v1/orders`, `GET /api/v1/orders/{id}`, `POST /api/v1/orders/{id}/cancel` | `user` | Order list, deterministic status simulation, cancellation |
 | `POST /api/v1/conversations`, `GET /api/v1/conversations`, `GET /api/v1/conversations/{id}` | `user` \| `eval` | Owned conversation session & paginated history |
-| `POST /api/v1/chat` | `user` \| `eval` | Agent chat turn (`{"message": "..."}` eval-compatible) |
+| `POST /api/v1/chat` & `POST /api/v1/chat/stream` (SSE) | `user` \| `eval` | Agent chat turn (`{"message": "..."}` eval-compatible) |
 
 ### Remote MCP Server (`/mcp`, Streamable HTTP JSON-RPC 2.0)
 
@@ -147,9 +147,9 @@ All tests below run against the dedicated isolated local database `twiggy_genie_
 
 | Suite | Command | Recorded Result | Mode / Notes |
 | :--- | :--- | :--- | :--- |
-| Full Backend Suite | `cd backend && ./.venv/bin/pytest -q` | **167 passed** | Real PostgreSQL 16 (`twiggy_genie_test`); `conftest.py` isolates `AI_PROVIDER=mock` & `ENABLE_EVAL_ENDPOINTS=false` |
+| Full Backend Suite | `cd backend && ./.venv/bin/pytest -q` | **172 passed** | Real PostgreSQL 16 (`twiggy_genie_test`); `conftest.py` isolates `AI_PROVIDER=mock` & `ENABLE_EVAL_ENDPOINTS=false` |
 | Dataset-Free CI Subset | `cd backend && ./.venv/bin/pytest -q -m "not dataset"` | **147 passed, 16 deselected** | Verifies schema/API/orchestrator without raw dataset JSON |
-| Frontend Unit Tests | `cd frontend && NG_CLI_ANALYTICS=false npx ng test --watch=false` | **5 passed** | Vitest + `HttpTestingController` |
+| Frontend Unit Tests | `cd frontend && NG_CLI_ANALYTICS=false npx ng test --watch=false` | **7 passed** | Vitest + `HttpTestingController` |
 | Frontend Prod Build | `cd frontend && NG_CLI_ANALYTICS=false npm run build` | **Passed** | Outputs `frontend/dist/frontend/browser` (`343.22 kB` initial) |
 | Alembic Migration Check | `cd backend && ./.venv/bin/alembic check` | **Passed** | Revision `1767e266bcdf` at head; upgrade/downgrade cycle verified |
 | Official 40-Intent Eval (Mock) | `./backend/.venv/bin/python evals/run_eval.py --provider mock --limit 40` | **40/40 passed (0 violations)** | **Mock planner mode** exercising real `/api/eval/token`, `/api/v1/chat`, MCP tools & DB; `2.67` avg tool calls, `36.1 ms` avg latency |
@@ -167,14 +167,14 @@ All tests below run against the dedicated isolated local database `twiggy_genie_
 | Layer | Recommended Host | Rationale |
 | :--- | :--- | :--- |
 | **PostgreSQL 16** | **Neon** | Persistent serverless PostgreSQL 16 with TLS (`?sslmode=require`) and `psycopg` 3 pooler/direct support |
-| **FastAPI + Public `/mcp`** | **Render Web Service** (using [backend/Dockerfile](file:///Users/ptejdeepreddy/twiggy-genie/backend/Dockerfile)) | Single HTTPS service exposing REST `/api/v1/*`, `/health`, `/auth/*`, `/profile`, and public `/mcp` |
-| **Angular Frontend** | **Vercel** (using [frontend/vercel.json](file:///Users/ptejdeepreddy/twiggy-genie/frontend/vercel.json)) | CDN-hosted SPA with `path-to-regexp` rewrites to the Render backend (single-origin HTTPS, no CORS drift) |
+| **FastAPI + Public `/mcp`** | **Render Web Service** (using [backend/Dockerfile](backend/Dockerfile)) | Single HTTPS service exposing REST `/api/v1/*`, `/health`, `/auth/*`, `/profile`, and public `/mcp` |
+| **Angular Frontend** | **Vercel** (using [frontend/vercel.json](frontend/vercel.json)) | CDN-hosted SPA with `path-to-regexp` rewrites to the Render backend (single-origin HTTPS, no CORS drift) |
 
 ### Step-by-Step Deployment (Neon + Render + Vercel)
 
 1. **Neon PostgreSQL 16:**
    - Create database `twiggy_genie` in a PostgreSQL 16 project.
-   - Copy the **SSL connection string** (`?sslmode=require`). Either `postgresql://...` or `postgresql+psycopg://...` is accepted ([session.py](file:///Users/ptejdeepreddy/twiggy-genie/backend/app/db/session.py) normalizes scheme and handles `-pooler.` hosts safely).
+   - Copy the **SSL connection string** (`?sslmode=require`). Either `postgresql://...` or `postgresql+psycopg://...` is accepted ([session.py](backend/app/db/session.py) normalizes scheme and handles `-pooler.` hosts safely).
 2. **Render Web Service (FastAPI + Public `/mcp`):**
    - **Root Directory:** `.` (repository root, so `backend/Dockerfile` reads both `backend/` and `data/extracted/twiggy_genie_v1/` read-only).
    - **Dockerfile Path:** `backend/Dockerfile`.
@@ -197,7 +197,7 @@ All tests below run against the dedicated isolated local database `twiggy_genie_
    - **Install Command:** `npm ci --legacy-peer-deps`
    - **Build Command:** `NG_CLI_ANALYTICS=false npm run build`
    - **Output Directory:** `dist/frontend/browser`
-   - [frontend/vercel.json](file:///Users/ptejdeepreddy/twiggy-genie/frontend/vercel.json) is configured to proxy `/auth/*`, `/profile`, `/health`, `/api/*`, and `/mcp*` to `https://twiggy-genie-api-outn.onrender.com`.
+   - [frontend/vercel.json](frontend/vercel.json) is configured to proxy `/auth/*`, `/profile`, `/health`, `/api/*`, and `/mcp*` to `https://twiggy-genie-api-outn.onrender.com`.
 4. **Rollback:**
    - Application rollback: redeploy the previous Render / Vercel deployment image.
    - Database rollback (only if reverting `conversation_messages`): `alembic downgrade 7d23e10e6e5e`.
@@ -205,7 +205,7 @@ All tests below run against the dedicated isolated local database `twiggy_genie_
 ### Production Safety & TLS Termination
 
 - **TLS Termination (`docker-compose.prod.yml`):** Both `frontend` (`:80`) and `backend` (`:8000`, `uvicorn --proxy-headers`) serve plain HTTP inside the Compose network. In production, terminate TLS (`HTTPS :443`) at an external reverse proxy or managed platform ingress (Render / Vercel / ALB / Caddy / Nginx) forwarding `X-Forwarded-Proto: https` and `X-Forwarded-For`, and keep port `8000` private behind that TLS layer.
-- **`ENABLE_EVAL_ENDPOINTS` defaults to `false`** in [config.py](file:///Users/ptejdeepreddy/twiggy-genie/backend/app/config.py) and [.env.example](file:///Users/ptejdeepreddy/twiggy-genie/.env.example). Enable `ENABLE_EVAL_ENDPOINTS=true` only on a dedicated evaluation deployment/window, where `POST /api/eval/token` accepts `{diet, allergens, city, budget}` → `{token}` with per-IP rate limiting (`60/min` default).
+- **`ENABLE_EVAL_ENDPOINTS` defaults to `false`** in [config.py](backend/app/config.py) and [.env.example](.env.example). Enable `ENABLE_EVAL_ENDPOINTS=true` only on a dedicated evaluation deployment/window, where `POST /api/eval/token` accepts `{diet, allergens, city, budget}` → `{token}` with per-IP rate limiting (`60/min` default).
 - **`validate_startup_settings`** fails closed on startup if `AI_PROVIDER=gemini` lacks a valid non-placeholder `GEMINI_API_KEY`/`GEMINI_MODEL`, or if `ENVIRONMENT=production` uses a weak `JWT_SECRET_KEY` or wildcard `*` in `CORS_ORIGINS`.
 
 ---

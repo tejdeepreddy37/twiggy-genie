@@ -83,7 +83,29 @@ interface DisplayTurnTrace {
 
         @if (sending()) {
           <div class="msg-bubble msg-assistant">
-            <span class="muted">Genie is verifying constraints & running tools...</span>
+            <div class="msg-meta">
+              <strong>Twiggy Genie</strong>
+              <span>Streaming...</span>
+            </div>
+            @if (streamingTools().length) {
+              <div class="trace-list" style="margin-bottom:0.4rem;">
+                @for (t of streamingTools(); track $index) {
+                  <div class="trace-item">
+                    <span class="badge" [class.badge-veg]="t.status === 'ok'" [class.badge-nonveg]="t.status === 'error'" [class.badge-neutral]="t.status === 'running'">
+                      {{ t.tool_name }} ({{ t.status }})
+                    </span>
+                    @if (t.summary) {
+                      <span class="muted" style="font-size:0.8rem;">{{ t.summary }}</span>
+                    }
+                  </div>
+                }
+              </div>
+            }
+            @if (streamingReply()) {
+              <div style="white-space:pre-wrap;">{{ streamingReply() }}</div>
+            } @else {
+              <span class="muted">Genie is verifying constraints & running tools...</span>
+            }
           </div>
         }
       </div>
@@ -158,9 +180,15 @@ interface DisplayTurnTrace {
           placeholder="Ask Twiggy Genie (e.g. Find South Indian restaurants, swap dishes, preview order)..."
           [disabled]="sending()"
         />
-        <button type="submit" class="btn btn-primary" [disabled]="sending() || !draft.trim()">
-          {{ sending() ? 'Sending...' : 'Send' }}
-        </button>
+        @if (sending()) {
+          <button type="button" class="btn btn-secondary" (click)="cancelStream()">
+            Stop
+          </button>
+        } @else {
+          <button type="submit" class="btn btn-primary" [disabled]="!draft.trim()">
+            Send
+          </button>
+        }
       </form>
     </div>
   `,
@@ -288,8 +316,13 @@ export class GenieChatComponent implements OnInit {
   readonly latestTrace = signal<DisplayTurnTrace | null>(null);
   readonly loadingHistory = signal(false);
   readonly sending = signal(false);
+  readonly streamingReply = signal('');
+  readonly streamingTools = signal<
+    Array<{ tool_name: string; status: 'running' | 'ok' | 'error'; summary?: string }>
+  >([]);
   readonly errorMsg = signal<string | null>(null);
   readonly failedDraft = signal<{ text: string; clientMessageId: string } | null>(null);
+  private streamAbort: AbortController | null = null;
 
   readonly quickPrompts = [
     'Search vegetarian South Indian restaurants',
@@ -364,17 +397,63 @@ export class GenieChatComponent implements OnInit {
     await this.dispatchMessage(failed.text, failed.clientMessageId);
   }
 
+  cancelStream(): void {
+    this.streamAbort?.abort();
+    this.streamAbort = null;
+  }
+
   private async dispatchMessage(text: string, clientMsgId: string): Promise<void> {
     this.sending.set(true);
     this.errorMsg.set(null);
+    this.streamingReply.set('');
+    this.streamingTools.set([]);
+    const abortCtrl = new AbortController();
+    this.streamAbort = abortCtrl;
     try {
-      const res: ChatResponse = await firstValueFrom(
-        this.api.sendChatMessage({
-          session_id: this.state.activeSessionId(),
-          message: text,
-          client_message_id: clientMsgId,
-        }),
-      );
+      let res: ChatResponse;
+      if (typeof fetch === 'function' && typeof ReadableStream !== 'undefined') {
+        res = await this.api.streamChatMessage(
+          {
+            session_id: this.state.activeSessionId(),
+            message: text,
+            client_message_id: clientMsgId,
+          },
+          {
+            signal: abortCtrl.signal,
+            onToolStart: (ev) => {
+              this.streamingTools.update((cur) => [
+                ...cur,
+                { tool_name: ev.tool_name, status: 'running' },
+              ]);
+            },
+            onToolResult: (ev) => {
+              this.streamingTools.update((cur) => {
+                const copy = [...cur];
+                const idx = copy.findIndex(
+                  (item) => item.tool_name === ev.tool_name && item.status === 'running',
+                );
+                if (idx >= 0) {
+                  copy[idx] = { tool_name: ev.tool_name, status: ev.status, summary: ev.summary };
+                } else {
+                  copy.push({ tool_name: ev.tool_name, status: ev.status, summary: ev.summary });
+                }
+                return copy;
+              });
+            },
+            onDelta: (chunk) => {
+              this.streamingReply.update((cur) => cur + chunk);
+            },
+          },
+        );
+      } else {
+        res = await firstValueFrom(
+          this.api.sendChatMessage({
+            session_id: this.state.activeSessionId(),
+            message: text,
+            client_message_id: clientMsgId,
+          }),
+        );
+      }
       this.draft = '';
       this.failedDraft.set(null);
       const orderPlacedInTurn = res.tool_actions.some(
@@ -403,6 +482,9 @@ export class GenieChatComponent implements OnInit {
       this.failedDraft.set({ text, clientMessageId: clientMsgId });
       this.errorMsg.set(this.state.extractError(err));
     } finally {
+      this.streamAbort = null;
+      this.streamingReply.set('');
+      this.streamingTools.set([]);
       this.sending.set(false);
     }
   }
