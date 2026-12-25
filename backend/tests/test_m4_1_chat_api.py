@@ -15,7 +15,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.api.deps import get_db_tx
+from app.api.deps import get_db_session_factory, get_db_tx
 from app.config import get_settings
 from app.db.models import (
     Base,
@@ -93,8 +93,25 @@ def _client_with_isolated_schema(db: Session, schema_name: str) -> Generator[Tes
             sess.close()
             worker_conn.close()
 
+    def _override_session_factory() -> Session:
+        worker_conn = engine.connect()
+        worker_conn.execute(text(f'SET search_path TO "{schema_name}"'))
+        worker_conn.commit()
+        sess = sessionmaker(bind=worker_conn)()
+        orig_close = sess.close
+
+        def _close_with_conn() -> None:
+            try:
+                orig_close()
+            finally:
+                worker_conn.close()
+
+        sess.close = _close_with_conn  # type: ignore[method-assign]
+        return sess
+
     previous_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_db_tx] = _override_db_tx
+    app.dependency_overrides[get_db_session_factory] = lambda: _override_session_factory
     try:
         with TestClient(app) as client:
             yield client
