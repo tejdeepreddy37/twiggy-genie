@@ -406,3 +406,58 @@ def test_gemini_provider_closes_owned_async_client_across_event_loops(
     assert r1.text == "Loop-safe answer"
     assert r2.text == "Loop-safe answer"
     assert lifecycle_events == ["init", "aclose", "init", "aclose"]
+
+
+def test_gemini_429_retry_after_and_deadline_enforcement() -> None:
+    """TG-04: 429 retries recover, respect Retry-After + jitter, and enforce end-to-end deadline."""
+    sleep_calls: list[float] = []
+
+    async def _record_sleep(sec: float) -> None:
+        sleep_calls.append(sec)
+
+    # 1. One 429 with Retry-After followed by success
+    attempts_1 = {"n": 0}
+
+    def _429_then_ok(**_kw: Any) -> Any:
+        attempts_1["n"] += 1
+        if attempts_1["n"] == 1:
+            exc = genai_errors.APIError(429, {"error": {"message": "rate limited"}})
+            exc.response = SimpleNamespace(headers={"Retry-After": "8"})
+            raise exc
+        return SimpleNamespace(
+            text="Recovered after 429",
+            function_calls=[],
+            usage_metadata=SimpleNamespace(prompt_token_count=9, candidates_token_count=4),
+        )
+
+    p1 = GeminiProvider(
+        api_key="test-key",
+        model="gemini-2.5-flash",
+        client=_FakeGenAIClient(_429_then_ok),
+        timeout_seconds=30.0,
+        max_retries=2,
+        sleep_fn=_record_sleep,
+    )
+    r1 = anyio.run(p1.generate, [ChatMessage(role="user", content="Hi")], [], "sys", backend="asyncio")
+    assert r1.finish_reason == "stop"
+    assert r1.text == "Recovered after 429"
+    assert len(sleep_calls) == 1
+    assert 6.0 <= sleep_calls[0] <= 8.0
+
+    # 2. Multiple 429s exhausting retries return honest error and respect deadline
+    sleep_calls.clear()
+
+    def _always_429(**_kw: Any) -> Any:
+        raise genai_errors.APIError(429, {"error": {"message": "rate limited"}})
+
+    p2 = GeminiProvider(
+        api_key="test-key",
+        model="gemini-2.5-flash",
+        client=_FakeGenAIClient(_always_429),
+        timeout_seconds=1.5,
+        max_retries=3,
+        sleep_fn=_record_sleep,
+    )
+    r2 = anyio.run(p2.generate, [ChatMessage(role="user", content="Hi")], [], "sys", backend="asyncio")
+    assert r2.finish_reason == "error"
+    assert all(s < 1.5 for s in sleep_calls)

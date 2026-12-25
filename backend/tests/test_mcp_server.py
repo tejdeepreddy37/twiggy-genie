@@ -21,6 +21,7 @@ from app.db.enums import DietType
 from app.db.models import Base, Dish, Restaurant
 from app.db.session import engine
 from app.main import app
+from app.schemas.auth import SignupRequest
 from app.schemas.session import SessionRestrictionUpdate
 from app.services.auth_service import AuthService
 from app.services.session_service import ConversationSessionService
@@ -339,6 +340,22 @@ def test_mcp_auth_protocol_discovery_and_argument_validation() -> None:
                 json={"jsonrpc": "2.0", "id": "bad-sid", "method": "ping", "params": {}},
             )
             assert unknown_resp.status_code == 404
+
+            # Cross-user Mcp-Session-Id returns 404 (strict user isolation)
+            other_user = AuthService().signup(
+                db,
+                SignupRequest(
+                    email=f"mcp_other_{uuid.uuid4().hex[:8]}@example.com",
+                    password="StrongPassword123!",
+                ),
+            )
+            db.commit()
+            cross_resp = client.post(
+                "/mcp",
+                headers={"Authorization": f"Bearer {other_user.access_token}", "Mcp-Session-Id": mcp_sid},
+                json={"jsonrpc": "2.0", "id": "cross-sid", "method": "ping", "params": {}},
+            )
+            assert cross_resp.status_code == 404
 
             # Valid Mcp-Session-Id succeeds, then DELETE terminates it -> subsequent use returns 404
             ok_sid_resp = client.post(

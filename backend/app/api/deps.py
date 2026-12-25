@@ -80,6 +80,7 @@ def get_conversation_service() -> ConversationService:
             cart_service=_cart_service,
             confirmation_service=_order_confirmation_service,
             order_service=_order_service,
+            max_input_tokens=settings.ai_max_input_tokens,
             request_timeout_seconds=settings.ai_request_timeout_seconds,
         )
         svc = ConversationService(

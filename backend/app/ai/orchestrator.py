@@ -18,6 +18,7 @@ from app.ai.safety_policy import (
 )
 from app.ai.tool_executor import ControlledMCPToolExecutor, get_mcp_tool_definitions
 from app.db.models import OrderConfirmation
+from app.observability import log_transport_event
 from app.schemas.auth import AuthenticatedUser
 from app.schemas.chat import ConversationMessageOut
 from app.schemas.guardrail import EffectiveRestrictions
@@ -32,6 +33,54 @@ from app.services.session_service import ConversationSessionService
 
 DEFAULT_MAX_ITERATIONS = 10
 DEFAULT_MAX_TOOL_CALLS = 12
+DEFAULT_MAX_INPUT_TOKENS = 8192
+
+
+def _estimate_text_tokens(text: str) -> int:
+    """Conservative ~4 chars/token estimate (works offline without provider RPC)."""
+    if not text:
+        return 0
+    return max(1, (len(text) + 3) // 4)
+
+
+def _estimate_message_tokens(msg: ChatMessage) -> int:
+    tokens = 8 + _estimate_text_tokens(msg.content)
+    if msg.tool_name:
+        tokens += _estimate_text_tokens(msg.tool_name)
+    for tc in msg.tool_calls:
+        tokens += 12 + _estimate_text_tokens(tc.name)
+        tokens += _estimate_text_tokens(
+            json.dumps(tc.arguments, sort_keys=True, separators=(",", ":"))
+        )
+    return tokens
+
+
+def _fit_messages_to_budget(
+    *,
+    system_prompt: str,
+    history_messages: list[ChatMessage],
+    current_turn_messages: list[ChatMessage],
+    max_input_tokens: int,
+) -> tuple[list[ChatMessage], int, int]:
+    """Keep system_prompt + current turn + newest history within max_input_tokens."""
+    system_tokens = 16 + _estimate_text_tokens(system_prompt)
+    current_tokens = sum(_estimate_message_tokens(m) for m in current_turn_messages)
+    remaining_for_history = max(0, max_input_tokens - system_tokens - current_tokens)
+
+    kept_reversed: list[ChatMessage] = []
+    used_history_tokens = 0
+    for msg in reversed(history_messages):
+        cost = _estimate_message_tokens(msg)
+        if used_history_tokens + cost <= remaining_for_history:
+            kept_reversed.append(msg)
+            used_history_tokens += cost
+        else:
+            break
+
+    kept_history = list(reversed(kept_reversed))
+    dropped_count = len(history_messages) - len(kept_history)
+    total_estimated = system_tokens + used_history_tokens + current_tokens
+    return [*kept_history, *current_turn_messages], dropped_count, total_estimated
 
 
 def _run_coro_sync(coro: Any) -> Any:
@@ -58,6 +107,7 @@ class AgentOrchestrator(ChatTurnExecutor):
         order_service: OrderService | None = None,
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
         max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
+        max_input_tokens: int = DEFAULT_MAX_INPUT_TOKENS,
         request_timeout_seconds: float = 30.0,
     ) -> None:
         self._llm = llm_provider
@@ -68,6 +118,7 @@ class AgentOrchestrator(ChatTurnExecutor):
         self._order_service = order_service or OrderService()
         self._max_iterations = max(1, max_iterations)
         self._max_tool_calls = max(1, max_tool_calls)
+        self._max_input_tokens = max(256, int(max_input_tokens))
         self._timeout = max(0.5, request_timeout_seconds)
 
     def execute_turn(
@@ -142,10 +193,12 @@ class AgentOrchestrator(ChatTurnExecutor):
                     f"- requires_high_value_ack: {active_conf.requires_high_value_ack}\n"
                 )
         tools = get_mcp_tool_definitions()
-        llm_messages: list[ChatMessage] = [
+        history_messages: list[ChatMessage] = [
             ChatMessage(role=msg.role, content=msg.content) for msg in history
         ]
-        llm_messages.append(ChatMessage(role="user", content=user_message))
+        current_turn_messages: list[ChatMessage] = [
+            ChatMessage(role="user", content=user_message)
+        ]
 
         total_input_tokens = 0
         total_output_tokens = 0
@@ -154,10 +207,27 @@ class AgentOrchestrator(ChatTurnExecutor):
         final_reply: str | None = None
 
         for _ in range(self._max_iterations):
+            bounded_messages, dropped_count, est_tokens = _fit_messages_to_budget(
+                system_prompt=system_prompt,
+                history_messages=history_messages,
+                current_turn_messages=current_turn_messages,
+                max_input_tokens=self._max_input_tokens,
+            )
+            if dropped_count > 0:
+                log_transport_event(
+                    transport="orchestrator",
+                    status="ok",
+                    latency_ms=0.0,
+                    extra={
+                        "compacted_messages": dropped_count,
+                        "estimated_input_tokens": est_tokens,
+                        "max_input_tokens": self._max_input_tokens,
+                    },
+                )
             try:
                 llm_response: LLMResponse = _run_coro_sync(
                     asyncio.wait_for(
-                        self._llm.generate(llm_messages, tools, system_prompt),
+                        self._llm.generate(bounded_messages, tools, system_prompt),
                         timeout=self._timeout,
                     )
                 )
@@ -200,7 +270,7 @@ class AgentOrchestrator(ChatTurnExecutor):
                 final_reply = (llm_response.text or "").strip()
                 break
 
-            llm_messages.append(
+            current_turn_messages.append(
                 ChatMessage(
                     role="assistant",
                     content=llm_response.text or "",
@@ -223,7 +293,7 @@ class AgentOrchestrator(ChatTurnExecutor):
 
                 tool_call_count += 1
                 outcome = executor.execute_tool(proposal.name, proposal.arguments)
-                llm_messages.append(
+                current_turn_messages.append(
                     ChatMessage(
                         role="tool",
                         tool_call_id=proposal.id,

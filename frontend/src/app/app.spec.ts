@@ -8,6 +8,7 @@ import { GenieChatComponent } from './features/genie-chat/genie-chat.component';
 import { CartPanelComponent } from './features/cart/cart-panel.component';
 import { CatalogPageComponent } from './features/catalog/catalog.component';
 import { ConfirmationModalComponent } from './shared/components/confirmation-modal.component';
+import { AuthPageComponent } from './features/auth/auth-page.component';
 import { PaiseToRupeesPipe } from './shared/pipes/paise-to-rupees.pipe';
 import { AppStateService } from './shared/state/app-state.service';
 
@@ -50,6 +51,7 @@ describe('Twiggy Genie Frontend', () => {
         GenieChatComponent,
         CartPanelComponent,
         CatalogPageComponent,
+        AuthPageComponent,
       ],
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
@@ -400,6 +402,85 @@ describe('Twiggy Genie Frontend', () => {
     await newSessionPromise;
     expect(chatComp.state.pendingPreview()).toBeNull();
     expect(chatComp.state.activeSessionId()).toBe('77777777-7777-7777-7777-777777777777');
+    httpMock.verify();
+  });
+
+  it('starts registration with blank delivery address and preserves user-entered address across city changes', async () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(AuthPageComponent);
+    const comp = fixture.componentInstance;
+    comp.mode.set('register');
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(comp.address).toBe('');
+    expect(comp.lat).toBeNull();
+    expect(comp.lng).toBeNull();
+
+    comp.city = 'Mumbai';
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(comp.address).toBe('');
+    expect(comp.lat).toBeNull();
+    expect(comp.lng).toBeNull();
+
+    comp.email = 'fresh_user@example.com';
+    comp.password = 'StrongPassword123!';
+    comp.address = '42 Custom Marine Street';
+    const submitPromise = comp.submit();
+
+    const regReq = httpMock.expectOne('/auth/register');
+    expect(regReq.request.body.profile.default_city).toBe('Mumbai');
+    expect(regReq.request.body.profile.default_address).toBe('42 Custom Marine Street');
+    expect(regReq.request.body.profile.default_lat).toBeNull();
+    expect(regReq.request.body.profile.default_lng).toBeNull();
+    regReq.flush({
+      access_token: 'tok_new',
+      token_type: 'bearer',
+      expires_at: '2026-12-25T12:00:00Z',
+      user: { id: 'u1', email: 'fresh_user@example.com', created_at: '2026-12-25T11:00:00Z' },
+      profile: {
+        user_id: 'u1',
+        diet: 'veg',
+        allergens: [],
+        default_budget_paise: 60000,
+        default_city: 'Mumbai',
+        default_address: '42 Custom Marine Street',
+        default_lat: null,
+        default_lng: null,
+        version: 1,
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    httpMock.expectOne('/profile').flush({
+      user_id: 'u1',
+      diet: 'veg',
+      allergens: [],
+      default_budget_paise: 60000,
+      default_city: 'Mumbai',
+      default_address: '42 Custom Marine Street',
+      default_lat: null,
+      default_lng: null,
+      version: 1,
+    });
+    httpMock.expectOne('/api/v1/cart').flush({
+      cart_id: 'c1',
+      version: 1,
+      restaurant_id: null,
+      restaurant: null,
+      items: [],
+      total_paise: 0,
+    });
+    httpMock.expectOne('/api/v1/orders').flush({ items: [], total: 0 });
+    httpMock.expectOne('/api/v1/conversations?limit=25&offset=0').flush({
+      items: [],
+      total: 0,
+      limit: 25,
+      offset: 0,
+      has_more: false,
+    });
+    await submitPromise;
     httpMock.verify();
   });
 });

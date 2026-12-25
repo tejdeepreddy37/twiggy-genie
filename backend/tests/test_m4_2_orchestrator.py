@@ -391,3 +391,94 @@ def test_orchestrator_loop_limit_and_provider_timeout_safety() -> None:
         ).all()
         assert [m.sequence_no for m in msgs] == [1, 2, 3, 4]
         assert [m.role for m in msgs] == ["user", "assistant", "user", "assistant"]
+
+
+def test_orchestrator_enforces_input_token_budget_preserving_constraints() -> None:
+    """TG-02: Long history is compacted to fit max_input_tokens while preserving constraints & latest turn."""
+    captured_messages: list[list[ChatMessage]] = []
+    captured_prompts: list[str] = []
+
+    class _CapturingProvider:
+        async def generate(
+            self,
+            messages: list[ChatMessage],
+            tools: list[ToolDefinition],
+            system_prompt: str,
+        ) -> LLMResponse:
+            captured_messages.append(list(messages))
+            captured_prompts.append(system_prompt)
+            return LLMResponse(
+                text="Staying within your veg/peanut-free/₹300 rules.",
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=100, output_tokens=12),
+                provider="mock",
+                model="capturing",
+            )
+
+    with _isolated_m42_schema(engine) as db:
+        db.begin()
+        _seed_sample_catalog(db)
+        auth = AuthService()
+        signup = auth.signup(
+            db,
+            SignupRequest_ := __import__("app.schemas.auth", fromlist=["SignupRequest"]).SignupRequest(
+                email=f"budget_{uuid.uuid4().hex[:8]}@example.com",
+                password="StrongPassword123!",
+            ),
+        )
+        auth.update_profile(
+            db,
+            signup.user.id,
+            __import__("app.schemas.auth", fromlist=["ProfileUpdate"]).ProfileUpdate(
+                default_city="Bengaluru",
+                diet=DietType.VEG,
+                allergens=["peanut"],
+                default_budget_paise=30000,
+            ),
+        )
+        auth_user = AuthenticatedUser(
+            user_id=signup.user.id,
+            scope="user",
+            expires_at=signup.expires_at,
+        )
+        db.commit()
+
+        conv_svc = ConversationService(
+            default_executor=AgentOrchestrator(
+                llm_provider=_CapturingProvider(),
+                max_input_tokens=512,
+            )
+        )
+
+        # Create session and seed 12 long turns exceeding 512 tokens
+        db.begin()
+        sess = conv_svc.create_conversation(db, auth_user.user_id)
+        db.commit()
+        for idx in range(12):
+            db.begin()
+            conv_svc.process_chat_turn(
+                db,
+                auth_user,
+                ChatRequest(session_id=sess.id, message=f"Old turn {idx}: " + ("filler " * 60)),
+            )
+            db.commit()
+
+        captured_messages.clear()
+        captured_prompts.clear()
+
+        db.begin()
+        final_res = conv_svc.process_chat_turn(
+            db,
+            auth_user,
+            ChatRequest(session_id=sess.id, message="What are my restrictions now?"),
+        )
+        db.commit()
+
+        assert "veg" in captured_prompts[0].lower()
+        assert "peanut" in captured_prompts[0].lower()
+        assert "300" in captured_prompts[0]
+        sent = captured_messages[0]
+        assert sent[-1].role == "user"
+        assert sent[-1].content == "What are my restrictions now?"
+        assert len(sent) < 25  # Oldest turns compacted to respect 512-token budget
+        assert "veg" in final_res.reply.lower()

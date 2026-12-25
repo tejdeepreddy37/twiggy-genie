@@ -7,15 +7,6 @@ import { AuthService } from '../../core/auth/auth.service';
 import { ALLOWED_ALLERGENS, ALLOWED_CITIES, DietType } from '../../core/models/api.models';
 import { AppStateService } from '../../shared/state/app-state.service';
 
-const CITY_COORDS: Record<string, { lat: number; lng: number; address: string }> = {
-  Bengaluru: { lat: 12.9716, lng: 77.5946, address: '12 MG Road, Bengaluru' },
-  Mumbai: { lat: 19.076, lng: 72.8777, address: '42 Marine Drive, Mumbai' },
-  Delhi: { lat: 28.6139, lng: 77.209, address: '18 Connaught Place, Delhi' },
-  Hyderabad: { lat: 17.385, lng: 78.4867, address: '7 Jubilee Hills, Hyderabad' },
-  Chennai: { lat: 13.0827, lng: 80.2707, address: '25 Anna Salai, Chennai' },
-  Pune: { lat: 18.5204, lng: 73.8567, address: '9 Koregaon Park, Pune' },
-};
-
 @Component({
   selector: 'app-auth-page',
   standalone: true,
@@ -87,7 +78,6 @@ const CITY_COORDS: Record<string, { lat: number; lng: number; address: string }>
                   class="select"
                   name="city"
                   [(ngModel)]="city"
-                  (ngModelChange)="applyCityDefaults($event)"
                 >
                   @for (c of cities; track c) {
                     <option [value]="c">{{ c }}</option>
@@ -108,8 +98,14 @@ const CITY_COORDS: Record<string, { lat: number; lng: number; address: string }>
                 />
               </label>
               <label>
-                <span>Delivery Address</span>
-                <input class="input" type="text" name="address" [(ngModel)]="address" />
+                <span>Delivery Address (optional here; required before checkout)</span>
+                <input
+                  class="input"
+                  type="text"
+                  name="address"
+                  placeholder="Enter your street address"
+                  [(ngModel)]="address"
+                />
               </label>
             </div>
 
@@ -232,18 +228,9 @@ export class AuthPageComponent {
   diet: DietType = 'veg';
   city = 'Bengaluru';
   budgetRupees: number | null = 600;
-  address = CITY_COORDS['Bengaluru'].address;
-  lat = CITY_COORDS['Bengaluru'].lat;
-  lng = CITY_COORDS['Bengaluru'].lng;
-
-  applyCityDefaults(nextCity: string): void {
-    const preset = CITY_COORDS[nextCity];
-    if (preset) {
-      this.address = preset.address;
-      this.lat = preset.lat;
-      this.lng = preset.lng;
-    }
-  }
+  address = '';
+  lat: number | null = null;
+  lng: number | null = null;
 
   toggleAllergen(allergen: string): void {
     const cur = this.selectedAllergens();

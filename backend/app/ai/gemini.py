@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import json
+import random
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -32,6 +33,22 @@ _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
 
 class GeminiConfigurationError(RuntimeError):
     """Raised when GeminiProvider is instantiated without valid credentials/model."""
+
+
+def _extract_retry_after_seconds(exc: genai_errors.APIError) -> float | None:
+    """Read numeric Retry-After header seconds from an APIError response when present."""
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None)
+    if not headers or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        val = float(str(raw).strip())
+        return val if val > 0 else None
+    except ValueError:
+        return None
 
 
 def _encode_thought_signature(raw_sig: object) -> str | None:
@@ -239,6 +256,7 @@ class GeminiProvider:
         )
 
         start = time.perf_counter()
+        deadline = time.monotonic() + self._timeout_seconds
         raw_response: Any = None
         last_error_code = "GEMINI_ERROR"
         client, owns_client = self._acquire_client()
@@ -246,6 +264,11 @@ class GeminiProvider:
 
         try:
             for attempt in range(self._max_retries + 1):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    last_error_code = "GEMINI_TIMEOUT"
+                    break
+
                 retry_delay = 0.05 * (2**attempt)
                 try:
                     raw_response = await asyncio.wait_for(
@@ -254,7 +277,7 @@ class GeminiProvider:
                             contents=contents,
                             config=config,
                         ),
-                        timeout=self._timeout_seconds,
+                        timeout=remaining,
                     )
                     break
                 except TimeoutError:
@@ -269,7 +292,9 @@ class GeminiProvider:
                         }
                         break
                     if code_num == 429:
-                        retry_delay = 5.0 * (2**attempt)
+                        retry_after = _extract_retry_after_seconds(exc)
+                        base_delay = 5.0 * (2**attempt)
+                        retry_delay = max(base_delay, retry_after) if retry_after is not None else base_delay
                 except Exception:
                     early_failure = {
                         "error_code": "GEMINI_UNEXPECTED_ERROR",
@@ -278,7 +303,11 @@ class GeminiProvider:
                     break
 
                 if attempt < self._max_retries:
-                    await self._sleep_fn(retry_delay)
+                    remaining_after = deadline - time.monotonic()
+                    if remaining_after <= 0.05:
+                        break
+                    jittered = retry_delay * random.uniform(0.75, 1.0)
+                    await self._sleep_fn(min(jittered, max(0.0, remaining_after - 0.05)))
         finally:
             if owns_client:
                 aio_client = getattr(client, "aio", None)
