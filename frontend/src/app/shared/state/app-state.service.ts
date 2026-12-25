@@ -10,6 +10,27 @@ import {
   ProfileOut,
 } from '../../core/models/api.models';
 
+export type BuddyState =
+  | 'idle'
+  | 'listening'
+  | 'typing'
+  | 'thinking'
+  | 'searching'
+  | 'success'
+  | 'order-placed'
+  | 'sleeping';
+
+const BUDDY_DEFAULT_CAPTIONS: Record<BuddyState, string> = {
+  idle: 'Ready to help you order safely!',
+  listening: 'Listening to your cravings...',
+  typing: 'Drafting your reply...',
+  thinking: 'Checking guardrails & totals...',
+  searching: 'Searching menus for safe picks...',
+  success: 'Done! Everything looks good.',
+  'order-placed': 'Woohoo! Order placed!',
+  sleeping: 'Taking a quick nap until you return...',
+};
+
 @Injectable({ providedIn: 'root' })
 export class AppStateService {
   private readonly api = inject(ApiClientService);
@@ -22,8 +43,43 @@ export class AppStateService {
   readonly pendingPreview = signal<OrderPreviewResponse | null>(null);
   readonly latestPlacedOrder = signal<OrderOut | null>(null);
   readonly globalError = signal<string | null>(null);
+  readonly buddyState = signal<BuddyState>('idle');
+  readonly buddyCaption = signal<string>(BUDDY_DEFAULT_CAPTIONS.idle);
+  private buddyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private buddySleepTimer: ReturnType<typeof setTimeout> | null = null;
+
+  setBuddyState(state: BuddyState, caption?: string, autoResetMs = 0): void {
+    if (this.buddyResetTimer) {
+      clearTimeout(this.buddyResetTimer);
+      this.buddyResetTimer = null;
+    }
+    if (this.buddySleepTimer) {
+      clearTimeout(this.buddySleepTimer);
+      this.buddySleepTimer = null;
+    }
+    this.buddyState.set(state);
+    this.buddyCaption.set(caption ?? BUDDY_DEFAULT_CAPTIONS[state]);
+
+    if (autoResetMs > 0) {
+      this.buddyResetTimer = setTimeout(() => {
+        this.buddyState.set('idle');
+        this.buddyCaption.set(BUDDY_DEFAULT_CAPTIONS.idle);
+      }, autoResetMs);
+    } else if (state === 'idle') {
+      this.buddySleepTimer = setTimeout(() => {
+        if (this.buddyState() === 'idle') {
+          this.buddyState.set('sleeping');
+          this.buddyCaption.set(BUDDY_DEFAULT_CAPTIONS.sleeping);
+        }
+      }, 90_000);
+    }
+  }
 
   resetAll(): void {
+    if (this.buddyResetTimer) clearTimeout(this.buddyResetTimer);
+    if (this.buddySleepTimer) clearTimeout(this.buddySleepTimer);
+    this.buddyResetTimer = null;
+    this.buddySleepTimer = null;
     this.profile.set(null);
     this.cart.set(null);
     this.orders.set([]);
@@ -32,6 +88,8 @@ export class AppStateService {
     this.pendingPreview.set(null);
     this.latestPlacedOrder.set(null);
     this.globalError.set(null);
+    this.buddyState.set('idle');
+    this.buddyCaption.set(BUDDY_DEFAULT_CAPTIONS.idle);
   }
 
   async refreshBootstrap(): Promise<void> {

@@ -8,10 +8,11 @@ import { GenieChatComponent } from './features/genie-chat/genie-chat.component';
 import { CartPanelComponent } from './features/cart/cart-panel.component';
 import { CatalogPageComponent } from './features/catalog/catalog.component';
 import { ConfirmationModalComponent } from './shared/components/confirmation-modal.component';
+import { BuddyCompanionComponent } from './shared/components/buddy-companion.component';
 import { AuthPageComponent } from './features/auth/auth-page.component';
 import { ProfilePageComponent } from './features/profile/profile-page.component';
 import { PaiseToRupeesPipe } from './shared/pipes/paise-to-rupees.pipe';
-import { AppStateService } from './shared/state/app-state.service';
+import { AppStateService, BuddyState } from './shared/state/app-state.service';
 import { ALLOWED_CITIES } from './core/models/api.models';
 
 function makeSseStream(events: Array<{ event: string; data: unknown }>): Response {
@@ -72,6 +73,7 @@ describe('Twiggy Genie Frontend', () => {
         CatalogPageComponent,
         AuthPageComponent,
         ProfilePageComponent,
+        BuddyCompanionComponent,
       ],
       providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
@@ -571,5 +573,44 @@ describe('Twiggy Genie Frontend', () => {
     });
     await cartComp.previewCheckout();
     expect(cartComp.errorMsg()).toContain('Delivery address and location are required');
+  });
+
+  it('renders all 8 Buddy states with verified image assets and resets safely on chat failure', async () => {
+    const appState = TestBed.inject(AppStateService);
+    const fixture = TestBed.createComponent(BuddyCompanionComponent);
+    const allStates: BuddyState[] = [
+      'idle',
+      'listening',
+      'typing',
+      'thinking',
+      'searching',
+      'success',
+      'order-placed',
+      'sleeping',
+    ];
+    for (const s of allStates) {
+      appState.setBuddyState(s);
+      fixture.detectChanges();
+      const img = (fixture.nativeElement as HTMLElement).querySelector('img')!;
+      expect(img.getAttribute('src')).toContain('/assets/buddy/buddy_');
+    }
+
+    // Verify failed chat turn never shows success or order-placed
+    const chatFixture = TestBed.createComponent(GenieChatComponent);
+    const chatComp = chatFixture.componentInstance;
+    chatComp.draft = 'Trigger timeout';
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      makeSseStream([
+        { event: 'error', data: { code: 'AI_TIMEOUT', detail: 'The AI assistant timed out' } },
+      ])) as typeof fetch;
+    try {
+      await chatComp.send();
+      expect(appState.buddyState()).toBe('idle');
+      expect(chatComp.errorMsg()).toContain('Your cart and orders were not modified');
+    } finally {
+      globalThis.fetch = origFetch;
+      appState.resetAll();
+    }
   });
 });

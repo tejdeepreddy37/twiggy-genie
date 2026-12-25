@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { OrderOut, OrderPreviewResponse } from '../../core/models/api.models';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal.component';
+import { BuddyCompanionComponent } from '../../shared/components/buddy-companion.component';
 import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
 import { AppStateService } from '../../shared/state/app-state.service';
 import { CartPanelComponent } from '../cart/cart-panel.component';
@@ -25,6 +26,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
     ProfilePageComponent,
     CartPanelComponent,
     ConfirmationModalComponent,
+    BuddyCompanionComponent,
     PaiseToRupeesPipe,
   ],
   template: `
@@ -119,6 +121,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
         </div>
 
         <div class="side-col">
+          <app-buddy-companion />
           <app-cart-panel (previewReady)="openModal($event)" />
         </div>
       </main>
@@ -204,6 +207,7 @@ export class WorkspaceComponent implements OnInit {
   onOrderPlaced(order: OrderOut): void {
     this.modalPreview.set(null);
     this.orderPlacedBanner.set(order);
+    this.state.setBuddyState('order-placed', `Order ${order.id} placed!`, 5000);
     this.activeTab.set('orders');
   }
 

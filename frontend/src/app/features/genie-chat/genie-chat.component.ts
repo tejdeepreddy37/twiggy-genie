@@ -55,7 +55,13 @@ interface DisplayTurnTrace {
 
       <div class="quick-prompts">
         @for (prompt of quickPrompts; track prompt) {
-          <button type="button" class="chip-btn" (click)="draft = prompt">{{ prompt }}</button>
+          <button
+            type="button"
+            class="chip-btn"
+            (click)="draft = prompt; state.setBuddyState('listening', 'Ready when you hit Send!')"
+          >
+            {{ prompt }}
+          </button>
         }
       </div>
 
@@ -177,6 +183,8 @@ interface DisplayTurnTrace {
           type="text"
           name="draft"
           [(ngModel)]="draft"
+          (focus)="state.setBuddyState('listening')"
+          (input)="state.setBuddyState('listening')"
           placeholder="Ask Twiggy Genie (e.g. Find South Indian restaurants, swap dishes, preview order)..."
           [disabled]="sending()"
         />
@@ -407,6 +415,7 @@ export class GenieChatComponent implements OnInit {
     this.errorMsg.set(null);
     this.streamingReply.set('');
     this.streamingTools.set([]);
+    this.state.setBuddyState('thinking', 'Checking your dietary rules...');
     const abortCtrl = new AbortController();
     this.streamAbort = abortCtrl;
     try {
@@ -421,6 +430,14 @@ export class GenieChatComponent implements OnInit {
           {
             signal: abortCtrl.signal,
             onToolStart: (ev) => {
+              const isSearch =
+                ev.tool_name === 'search_restaurants' ||
+                ev.tool_name === 'get_menu' ||
+                ev.tool_name === 'view_cart';
+              this.state.setBuddyState(
+                isSearch ? 'searching' : 'thinking',
+                `Running ${ev.tool_name}...`,
+              );
               this.streamingTools.update((cur) => [
                 ...cur,
                 { tool_name: ev.tool_name, status: 'running' },
@@ -441,6 +458,7 @@ export class GenieChatComponent implements OnInit {
               });
             },
             onDelta: (chunk) => {
+              this.state.setBuddyState('typing', 'Genie is replying...');
               this.streamingReply.update((cur) => cur + chunk);
             },
           },
@@ -469,6 +487,11 @@ export class GenieChatComponent implements OnInit {
       } else if (orderPlacedInTurn) {
         this.state.pendingPreview.set(null);
       }
+      if (orderPlacedInTurn) {
+        this.state.setBuddyState('order-placed', 'Order placed! Check Orders for tracking.', 5000);
+      } else {
+        this.state.setBuddyState('success', 'Ready! Review your options.', 3500);
+      }
       this.latestTrace.set({
         userMessageId: res.user_message_id,
         toolActions: res.tool_actions,
@@ -479,8 +502,16 @@ export class GenieChatComponent implements OnInit {
       this.state.activeSessionId.set(res.session_id);
       await Promise.all([this.loadSession(res.session_id), this.state.refreshOrders()]);
     } catch (err) {
+      this.state.setBuddyState('idle');
       this.failedDraft.set({ text, clientMessageId: clientMsgId });
-      this.errorMsg.set(this.state.extractError(err));
+      const msg = this.state.extractError(err);
+      if (msg.toLowerCase().includes('timed out') || msg.includes('429')) {
+        this.errorMsg.set(
+          `${msg} Your cart and orders were not modified—click Retry Safely or browse Restaurants & Menus.`,
+        );
+      } else {
+        this.errorMsg.set(msg);
+      }
     } finally {
       this.streamAbort = null;
       this.streamingReply.set('');

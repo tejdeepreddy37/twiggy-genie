@@ -153,9 +153,24 @@ import { AppStateService } from '../../shared/state/app-state.service';
                         · Allergens: {{ dish.allergens.join(', ') }}
                       }
                     </div>
+                    @if (expandedDishId() === dish.id) {
+                      <div class="dish-detail-drawer">
+                        <span><strong>Dietary:</strong> {{ dish.veg_type }}{{ dish.jain_friendly ? ' · Jain-friendly' : '' }}</span>
+                        <span><strong>Spice:</strong> {{ dish.spice_level }}/5</span>
+                        <span><strong>Prep time:</strong> {{ dish.prep_minutes }} min</span>
+                        <span><strong>Allergens:</strong> {{ dish.allergens.length ? dish.allergens.join(', ') : 'No tracked allergens' }}</span>
+                      </div>
+                    }
                   </div>
                   <div class="dish-actions">
                     <strong>{{ dish.price_paise | paiseToRupees }}</strong>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      (click)="toggleDishDetails(dish.id)"
+                    >
+                      {{ expandedDishId() === dish.id ? 'Hide' : 'Details' }}
+                    </button>
                     <button
                       type="button"
                       class="btn btn-primary btn-sm"
@@ -249,6 +264,16 @@ import { AppStateService } from '../../shared/state/app-state.service';
         align-items: center;
         gap: 0.65rem;
       }
+      .dish-detail-drawer {
+        margin-top: 0.45rem;
+        padding: 0.45rem 0.6rem;
+        border-radius: 8px;
+        background: var(--surface-muted);
+        font-size: 0.8rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+      }
       @media (max-width: 720px) {
         .filter-bar {
           grid-template-columns: 1fr;
@@ -267,6 +292,7 @@ export class CatalogPageComponent implements OnInit {
   readonly loadingRestaurants = signal(false);
   readonly loadingMenu = signal(false);
   readonly addingDishId = signal<string | null>(null);
+  readonly expandedDishId = signal<string | null>(null);
   readonly errorMsg = signal<string | null>(null);
   readonly menuError = signal<string | null>(null);
   readonly cartNotice = signal<string | null>(null);
@@ -286,9 +312,14 @@ export class CatalogPageComponent implements OnInit {
     await this.search();
   }
 
+  toggleDishDetails(dishId: string): void {
+    this.expandedDishId.set(this.expandedDishId() === dishId ? null : dishId);
+  }
+
   async search(): Promise<void> {
     this.loadingRestaurants.set(true);
     this.errorMsg.set(null);
+    this.state.setBuddyState('searching', 'Finding open restaurants for you...');
     try {
       const prof = this.state.profile();
       const res = await firstValueFrom(
@@ -303,8 +334,10 @@ export class CatalogPageComponent implements OnInit {
         }),
       );
       this.restaurants.set(res.items);
+      this.state.setBuddyState('idle');
     } catch (err) {
       this.errorMsg.set(this.state.extractError(err));
+      this.state.setBuddyState('idle');
     } finally {
       this.loadingRestaurants.set(false);
     }
@@ -314,6 +347,7 @@ export class CatalogPageComponent implements OnInit {
     this.loadingMenu.set(true);
     this.menuError.set(null);
     this.cartNotice.set(null);
+    this.state.setBuddyState('searching', 'Checking menu against your diet & allergens...');
     try {
       const menu = await firstValueFrom(
         this.api.getMenu(restaurantId, {
@@ -322,8 +356,10 @@ export class CatalogPageComponent implements OnInit {
         }),
       );
       this.selectedMenu.set(menu);
+      this.state.setBuddyState('idle');
     } catch (err) {
       this.menuError.set(this.state.extractError(err));
+      this.state.setBuddyState('idle');
     } finally {
       this.loadingMenu.set(false);
     }
@@ -337,8 +373,10 @@ export class CatalogPageComponent implements OnInit {
       const updated = await firstValueFrom(this.api.addToCart(dishId, 1));
       this.state.applyCartUpdate(updated);
       this.cartNotice.set(`Added item to cart (${updated.items.length} line item(s)).`);
+      this.state.setBuddyState('success', 'Added to your cart!', 3000);
     } catch (err) {
       this.menuError.set(this.state.extractError(err));
+      this.state.setBuddyState('idle');
     } finally {
       this.addingDishId.set(null);
     }

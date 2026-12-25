@@ -196,6 +196,7 @@ export class CartPanelComponent {
     }
     this.busy.set(true);
     this.errorMsg.set(null);
+    this.state.setBuddyState('thinking', 'Validating cart & delivery ETA...');
     try {
       const payload = {
         delivery_address: prof.default_address.trim(),
@@ -204,9 +205,11 @@ export class CartPanelComponent {
       };
       const preview = await firstValueFrom(this.api.previewOrder(payload));
       this.state.pendingPreview.set(preview);
+      this.state.setBuddyState('success', 'Order preview ready to confirm!', 3500);
       this.previewReady.emit(preview);
     } catch (err) {
       this.errorMsg.set(this.state.extractError(err));
+      this.state.setBuddyState('idle');
     } finally {
       this.busy.set(false);
     }
