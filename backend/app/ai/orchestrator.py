@@ -251,8 +251,11 @@ class AgentOrchestrator(ChatTurnExecutor):
                     )
                 )
             except TimeoutError:
+                timeout_msg = "The AI assistant timed out before finishing your request. Please retry safely."
+                if on_event is not None:
+                    on_event({"type": "error", "code": "AI_TIMEOUT", "detail": timeout_msg})
                 return ChatTurnResult(
-                    reply="The AI assistant timed out before finishing your request. Please retry safely.",
+                    reply=timeout_msg,
                     tool_actions=list(executor.state.tool_actions),
                     preview=executor.state.latest_preview,
                     cart=executor.state.latest_cart,
@@ -260,8 +263,11 @@ class AgentOrchestrator(ChatTurnExecutor):
                     output_tokens=total_output_tokens,
                 )
             except Exception:
+                err_msg = "Unable to complete your request right now. No automatic duplicate orders were placed."
+                if on_event is not None:
+                    on_event({"type": "error", "code": "AI_ORCHESTRATION_ERROR", "detail": err_msg})
                 return ChatTurnResult(
-                    reply="Unable to complete your request right now. No automatic duplicate orders were placed.",
+                    reply=err_msg,
                     tool_actions=list(executor.state.tool_actions),
                     preview=executor.state.latest_preview,
                     cart=executor.state.latest_cart,
@@ -273,11 +279,14 @@ class AgentOrchestrator(ChatTurnExecutor):
             total_output_tokens += llm_response.usage.output_tokens
 
             if llm_response.finish_reason == "error":
+                provider_err = (
+                    llm_response.text
+                    or "The AI provider returned an error. Your cart and orders were left in a safe state."
+                )
+                if on_event is not None:
+                    on_event({"type": "error", "code": "AI_PROVIDER_ERROR", "detail": provider_err})
                 return ChatTurnResult(
-                    reply=(
-                        llm_response.text
-                        or "The AI provider returned an error. Your cart and orders were left in a safe state."
-                    ),
+                    reply=provider_err,
                     tool_actions=list(executor.state.tool_actions),
                     preview=executor.state.latest_preview,
                     cart=executor.state.latest_cart,

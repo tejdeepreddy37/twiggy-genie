@@ -138,11 +138,14 @@ async def stream_chat_turn(
     """Stream tool events, progressive text deltas, and final ChatResponse via SSE."""
     event_queue: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
     cancelled = threading.Event()
+    emitted_error = threading.Event()
 
     def _on_event(evt: dict[str, Any]) -> None:
         if cancelled.is_set():
             return
         evt_type = str(evt.get("type", "message"))
+        if evt_type == "error":
+            emitted_error.set()
         data = {k: v for k, v in evt.items() if k != "type"}
         event_queue.put((evt_type, data))
 
@@ -162,6 +165,8 @@ async def stream_chat_turn(
                 return
             if db.in_transaction():
                 db.commit()
+            if emitted_error.is_set():
+                return
             if res.deduplicated and res.reply:
                 for idx in range(0, len(res.reply), 24):
                     event_queue.put(("delta", {"text": res.reply[idx : idx + 24]}))

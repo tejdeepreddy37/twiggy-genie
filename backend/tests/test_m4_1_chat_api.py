@@ -538,3 +538,41 @@ def test_chat_stream_sse_events_auth_and_isolation() -> None:
                 cross_text = "".join(cross_resp.iter_text())
             assert "event: error" in cross_text
             assert "SESSION_NOT_FOUND" in cross_text
+
+            # Provider 429/error emits explicit SSE error event without fake done success
+            from app.ai.gemini import GeminiProvider
+            from app.ai.orchestrator import AgentOrchestrator
+            from app.api.deps import get_conversation_service
+            from google.genai import errors as genai_errors
+
+            class _ErrModels:
+                async def generate_content(self, **_kw):
+                    raise genai_errors.APIError(429, {"error": {"message": "rate limited"}})
+
+            class _ErrClient:
+                def __init__(self) -> None:
+                    from types import SimpleNamespace
+                    self.aio = SimpleNamespace(models=_ErrModels())
+
+            err_provider = GeminiProvider(
+                api_key="test-key",
+                model="gemini-2.5-flash",
+                client=_ErrClient(),
+                max_retries=0,
+            )
+            err_conv = ConversationService(default_executor=AgentOrchestrator(llm_provider=err_provider))
+            app.dependency_overrides[get_conversation_service] = lambda: err_conv
+            try:
+                with client.stream(
+                    "POST",
+                    "/api/v1/chat/stream",
+                    headers=headers_a,
+                    json={"session_id": session_id, "message": "Trigger 429"},
+                ) as err_resp:
+                    assert err_resp.status_code == 200
+                    err_text = "".join(err_resp.iter_text())
+                assert "event: error" in err_text
+                assert "AI_PROVIDER_ERROR" in err_text
+                assert "event: done" not in err_text
+            finally:
+                app.dependency_overrides.pop(get_conversation_service, None)
