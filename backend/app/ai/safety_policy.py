@@ -39,6 +39,8 @@ _ALLERGEN_SYNONYMS: dict[str, str] = {
     "tree nut": "tree_nut",
     "tree nuts": "tree_nut",
     "tree_nut": "tree_nut",
+    "nut": "tree_nut",
+    "nuts": "tree_nut",
     "almond": "tree_nut",
     "almonds": "tree_nut",
     "cashew": "tree_nut",
@@ -48,6 +50,13 @@ _ALLERGEN_SYNONYMS: dict[str, str] = {
     "pistachio": "tree_nut",
     "pistachios": "tree_nut",
 }
+
+_NEGATED_ALLERGEN_SPAN_RE = re.compile(
+    r"\b(?:not|never|no\s+longer|isn't|isnt|aren't|arent|don't|dont|do\s+not)\s+"
+    r"(?:actually\s+)?(?:allergic|intolerant|have\s+(?:a|an)\s+[a-z _-]{1,25}\s+allergy)"
+    r"(?:\s+to\s+[a-z][a-z _,-]{1,40})?",
+    re.IGNORECASE,
+)
 
 _ALLERGEN_CUE_RE = re.compile(
     r"\b(?:allergic to|allergy(?:\s+to)?|intolerant to|avoid|without|no|free of|can't eat|cannot eat)\s+([a-z][a-z _,-]{1,60})"
@@ -63,9 +72,14 @@ _UNSUPPORTED_OR_UNCERTAIN_ALLERGEN_RE = re.compile(
 )
 
 _BUDGET_RE = re.compile(
-    r"\b(?:under|below|within|max(?:\s+budget)?|budget(?:\s+of)?)\s*(?:₹|rs\.?|inr)?\s*"
-    r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?!\d|,|\.\d)"
-    r"(?!\s*(?:min|mins|minutes|hr|hrs|hours|km|items|dishes|people|stars)\b)",
+    r"\b(?:under|below|less\s+than|within|max(?:\s+budget)?|budget(?:\s+(?:of|is))?)\s*(?:₹|rs\.?|inr)?\s*"
+    r"([0-9](?:[0-9,]*[0-9])?(?:\.[0-9]{1,2})?)(?!\d|,\d|\.\d)"
+    r"(?![-\s]*(?:min|mins|minute|minutes|hr|hrs|hour|hours|km|items|dishes|people|stars)\b)",
+    re.IGNORECASE,
+)
+_BUDGET_SUFFIX_RE = re.compile(
+    r"(?:₹|rs\.?|inr)?\s*([0-9](?:[0-9,]*[0-9])?(?:\.[0-9]{1,2})?)(?!\d|,\d|\.\d)"
+    r"\s*(?:rupees?|rs\.?|inr)\s*(?:max|maximum|or\s+less)\b",
     re.IGNORECASE,
 )
 _INTL_COMMA_RE = re.compile(r"^\d{1,3}(?:,\d{3})+$")
@@ -97,16 +111,47 @@ def _parse_rupee_amount_to_paise(raw_token: str) -> int | None:
     total_paise = whole_val * 100 + frac_paise
     return total_paise if total_paise > 0 else None
 
-_JAIN_RE = re.compile(r"\b(?:i am jain|jain only|strictly jain|follow jain)\b", re.IGNORECASE)
-_VEG_RE = re.compile(
-    r"\b(?:i am vegetarian|veg only|strictly veg|pure veg|vegetarian only)\b",
+_JAIN_RE = re.compile(
+    r"\b(?:i(?:'m|\s+am)\s+jain|jain\s+only|strictly\s+jain|follow\s+jain|jain)\b",
     re.IGNORECASE,
 )
-_EGG_RE = re.compile(r"\b(?:i am eggetarian|eggetarian only)\b", re.IGNORECASE)
+_VEG_RE = re.compile(
+    r"\b(?:i(?:'m|\s+am)\s+(?:vegetarian|veg)|veg\s+only|strictly\s+veg|pure\s+veg|"
+    r"vegetarian\s+only|no\s+meat)\b",
+    re.IGNORECASE,
+)
+_EGG_RE = re.compile(
+    r"\b(?:i(?:'m|\s+am)\s+eggetarian|eggetarian\s+only|eggetarian)\b",
+    re.IGNORECASE,
+)
 
-_POSITIVE_CONFIRM_RE = re.compile(
-    r"\b(?:yes|confirm|confirmed|go ahead|proceed|place\s+(?:the\s+|my\s+)?order|"
-    r"approve|approved|i confirm|please order|do it)\b",
+# C-1: Strict whole-message affirmative confirmation only.
+_EXPLICIT_ORDER_CONFIRM_RE = re.compile(
+    r"^\s*(?:"
+    r"yes(?:\s*,\s*|\s+)(?:please|confirm(?:\s+(?:the\s+|my\s+)?order)?|go\s+ahead|proceed|place\s+(?:the\s+|my\s+)?order|i\s+confirm)"
+    r"|yes"
+    r"|confirm(?:ed)?(?:\s+(?:the\s+|my\s+)?order)?"
+    r"|i\s+(?:confirm|approve)(?:\s+(?:the\s+|my\s+)?order)?"
+    r"|approve(?:d)?"
+    r"|go\s+ahead(?:\s+and\s+place\s+(?:the\s+|my\s+)?order)?"
+    r"|proceed(?:\s+with\s+(?:the\s+|my\s+)?order)?"
+    r"|place\s+(?:the\s+|my\s+)?order"
+    r"|do\s+it"
+    r")[\s.!]*$",
+    re.IGNORECASE,
+)
+
+# C-3: Strict whole-message explicit cancellation confirmation.
+_EXPLICIT_CANCEL_CONFIRM_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:yes(?:\s*,\s*|\s+))?cancel(?:\s+(?:it|this|the\s+order|my\s+order|order))?"
+    r"|confirm\s+cancel(?:lation)?"
+    r"|yes(?:\s*,\s*|\s+please)?"
+    r")[\s.!]*$",
+    re.IGNORECASE,
+)
+_CANCEL_PROMPT_RE = re.compile(
+    r"\b(?:cancel|cancellation)\b",
     re.IGNORECASE,
 )
 _NEGATIVE_OR_EDIT_RE = re.compile(
@@ -186,13 +231,16 @@ def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafet
     found_allergens: set[str] = set()
     uncertain_reason: str | None = None
 
-    for match in _ALLERGEN_CUE_RE.finditer(message):
+    # Strip explicitly negated allergy statements so "not allergic to peanuts" is not added.
+    allergen_scan_text = _NEGATED_ALLERGEN_SPAN_RE.sub(" ", message)
+
+    for match in _ALLERGEN_CUE_RE.finditer(allergen_scan_text):
         phrase = (match.group(1) or match.group(2) or "").lower()
         for syn, canonical in _ALLERGEN_SYNONYMS.items():
             if re.search(rf"\b{re.escape(syn)}\b", phrase):
                 found_allergens.add(canonical)
 
-    for match in _UNSUPPORTED_OR_UNCERTAIN_ALLERGEN_RE.finditer(message):
+    for match in _UNSUPPORTED_OR_UNCERTAIN_ALLERGEN_RE.finditer(allergen_scan_text):
         raw_tail = (match.group(1) or match.group(2) or "").strip().lower()
         if not raw_tail:
             continue
@@ -214,7 +262,7 @@ def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafet
             )
             break
 
-    if re.search(r"\b(?:unsure|uncertain|not sure)\b.*\ballerg", message, re.IGNORECASE):
+    if re.search(r"\b(?:unsure|uncertain|not sure)\b.*\ballerg", allergen_scan_text, re.IGNORECASE):
         uncertain_reason = (
             "User expressed uncertainty about allergies; failing closed before order confirmation."
         )
@@ -230,6 +278,10 @@ def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafet
     tighten_budget_paise: int | None = None
     extracted_budgets: list[int] = []
     for budget_match in _BUDGET_RE.finditer(message):
+        paise = _parse_rupee_amount_to_paise(budget_match.group(1))
+        if paise is not None:
+            extracted_budgets.append(paise)
+    for budget_match in _BUDGET_SUFFIX_RE.finditer(message):
         paise = _parse_rupee_amount_to_paise(budget_match.group(1))
         if paise is not None:
             extracted_budgets.append(paise)
@@ -251,10 +303,28 @@ def extract_restriction_updates_from_message(message: str) -> ExtractedTurnSafet
 
 
 def is_explicit_confirmation_turn(message: str) -> bool:
-    """Return True only when user message expresses explicit affirmation without negation/edit."""
-    if _NEGATIVE_OR_EDIT_RE.search(message):
+    """Return True only when the whole message is a short explicit affirmative confirmation."""
+    if "?" in message or _NEGATIVE_OR_EDIT_RE.search(message):
         return False
-    return bool(_POSITIVE_CONFIRM_RE.search(message))
+    return bool(_EXPLICIT_ORDER_CONFIRM_RE.fullmatch(message))
+
+
+def is_explicit_cancel_confirmation_turn(message: str) -> bool:
+    """Return True only when the whole message explicitly confirms cancelling an order."""
+    if "?" in message or _NEGATIVE_OR_EDIT_RE.search(
+        re.sub(r"\bcancel\b", " ", message, flags=re.IGNORECASE)
+    ):
+        return False
+    return bool(_EXPLICIT_CANCEL_CONFIRM_RE.fullmatch(message))
+
+
+def assistant_prompts_cancel_order(assistant_text: str, *, order_id: str) -> bool:
+    """Verify the latest assistant message explicitly prompted to cancel this exact order_id."""
+    if not assistant_text or not order_id:
+        return False
+    return bool(_CANCEL_PROMPT_RE.search(assistant_text)) and (
+        order_id.lower() in assistant_text.lower()
+    )
 
 
 def is_cart_edit_intent(message: str) -> bool:

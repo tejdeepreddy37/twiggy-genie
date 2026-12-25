@@ -163,6 +163,10 @@ async def stream_chat_turn(
                 if db.in_transaction():
                     db.rollback()
                 return
+            if emitted_error.is_set() and res.turn_status in {"failed", "timed_out"}:
+                if db.in_transaction():
+                    db.rollback()
+                return
             if db.in_transaction():
                 db.commit()
             if emitted_error.is_set():

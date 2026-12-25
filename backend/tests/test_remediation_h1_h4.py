@@ -269,14 +269,33 @@ def test_h1_mcp_high_value_acknowledgement_and_isolation() -> None:
             assert foreign["isError"] is True
             assert foreign["structuredContent"]["error"]["code"] == "CONFIRMATION_NOT_FOUND"
 
-            # 4. Explicit high_value_acknowledged=True on u1's confirmation succeeds & is idempotent
-            ok_hv = _mcp_call(
+            # 4. M-4 parity: client-supplied high_value_acknowledged=True via MCP MUST NOT bypass
+            # persisted server-side high_value_ack_granted_at.
+            unacked_flag = _mcp_call(
                 client,
                 t1,
                 "place_order",
                 {
                     "confirmation_token": p_hv,
                     "high_value_acknowledged": True,
+                    "idempotency_key": "h1-idem-unacked",
+                },
+            )
+            assert unacked_flag["isError"] is True
+            assert unacked_flag["structuredContent"]["error"]["code"] == "HIGH_VALUE_ACK_REQUIRED"
+
+            # After persisted server-side ack, MCP place_order succeeds & is idempotent
+            ack_resp = client.post(
+                f"/api/v1/order-confirmations/{p_hv}/acknowledge-high-value",
+                headers={"Authorization": f"Bearer {t1}"},
+            )
+            assert ack_resp.status_code == 200
+            ok_hv = _mcp_call(
+                client,
+                t1,
+                "place_order",
+                {
+                    "confirmation_token": p_hv,
                     "idempotency_key": "h1-idem-1",
                 },
             )
@@ -289,7 +308,6 @@ def test_h1_mcp_high_value_acknowledgement_and_isolation() -> None:
                 "place_order",
                 {
                     "confirmation_token": p_hv,
-                    "high_value_acknowledged": True,
                     "idempotency_key": "h1-idem-1",
                 },
             )

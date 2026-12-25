@@ -308,22 +308,8 @@ def _dispatch_tool_call(
             return _tool_success(preview.model_dump(mode="json"))
 
         if isinstance(parsed, PlaceOrderInput):
-            if parsed.high_value_acknowledged:
-                conf = db.scalar(
-                    select(OrderConfirmation)
-                    .where(
-                        OrderConfirmation.confirmation_token == parsed.confirmation_token,
-                        OrderConfirmation.user_id == auth_user.user_id,
-                    )
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-                if conf is not None and conf.requires_high_value_ack and conf.used_at is None:
-                    confirmation_service.acknowledge_high_value(
-                        db,
-                        auth_user.user_id,
-                        parsed.confirmation_token,
-                    )
+            # M-4 parity: never trust client/LLM-supplied high_value_acknowledged boolean.
+            # High-value orders (> ₹2,000) require persisted server-side high_value_ack_granted_at.
             order = order_service.place_order(
                 db,
                 auth_user.user_id,

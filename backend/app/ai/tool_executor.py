@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 from app.ai.provider import ToolDefinition
 from app.ai.safety_policy import (
     assistant_presents_preview,
+    assistant_prompts_cancel_order,
     has_high_value_prompt_in_history,
     is_cart_edit_intent,
+    is_explicit_cancel_confirmation_turn,
     is_explicit_confirmation_turn,
     sanitize_catalog_result_for_llm,
 )
@@ -248,22 +250,32 @@ class ControlledMCPToolExecutor:
                 [last_assistant.content],
                 total_paise=conf.total_paise,
             )
-            prev_user = self._last_user_message_before_current()
-            is_repeated_identical_message = (
-                prev_user is not None
-                and prev_user.strip().lower() == self._user_message.strip().lower()
-            )
-            if not prompted or is_repeated_identical_message:
+            if not prompted:
                 rupees = f"₹{conf.total_paise / 100:,.2f}"
                 return (
                     "HIGH_VALUE_SECOND_ACK_REQUIRED",
                     f"Order total is {rupees} (above ₹2,000). Display {rupees} and require a distinct second customer confirmation turn.",
                 )
-            # Only after verifying prior high-value prompt + distinct new non-repeated user confirmation turn
+            # Only after verifying the latest assistant message warned about high value
+            # with the exact rupee amount AND this is a separate explicit confirmation turn.
             self._confirmation_service.acknowledge_high_value(
                 self._db,
                 self._auth_user.user_id,
                 confirmation_token,
+            )
+        return None
+
+    def _check_cancel_order_consent(self, order_id: str) -> tuple[str, str] | None:
+        """Require explicit user confirmation bound to the exact order_id before cancelling."""
+        last_assistant = self._last_assistant_message()
+        if (
+            last_assistant is None
+            or not assistant_prompts_cancel_order(last_assistant.content, order_id=order_id)
+            or not is_explicit_cancel_confirmation_turn(self._user_message)
+        ):
+            return (
+                "CANCEL_CONFIRMATION_REQUIRED",
+                f"Ask the customer to explicitly confirm cancelling order {order_id} before calling cancel_order.",
             )
         return None
 
@@ -310,6 +322,11 @@ class ControlledMCPToolExecutor:
                     "UNTRUSTED_ADDRESS_OVERRIDE",
                     "Refusing unverified delivery_address that was not supplied by the authenticated user.",
                 )
+
+        if tool_name == "cancel_order":
+            blocked = self._check_cancel_order_consent(str(sanitized_args["order_id"]))
+            if blocked is not None:
+                return self._error_outcome(tool_name, blocked[0], blocked[1])
 
         if tool_name == "place_order":
             blocked = self._check_place_order_consent_and_grant_high_value(

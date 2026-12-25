@@ -251,9 +251,34 @@ class AgentOrchestrator(ChatTurnExecutor):
                     )
                 )
             except TimeoutError:
-                timeout_msg = "The AI assistant timed out before finishing your request. Please retry safely."
+                had_write = any(
+                    a.tool_name in {"add_to_cart", "place_order", "cancel_order"}
+                    and a.status == "ok"
+                    for a in executor.state.tool_actions
+                )
+                if had_write:
+                    timeout_msg = (
+                        "The AI assistant timed out after completing one or more actions. "
+                        "Please review your cart and orders before retrying."
+                    )
+                    status_out = "partial"
+                else:
+                    timeout_msg = (
+                        "The AI assistant timed out before finishing your request. Please retry safely."
+                    )
+                    status_out = "timed_out"
                 if on_event is not None:
-                    on_event({"type": "error", "code": "AI_TIMEOUT", "detail": timeout_msg})
+                    on_event(
+                        {
+                            "type": "error",
+                            "code": "AI_TIMEOUT",
+                            "detail": timeout_msg,
+                            "turn_status": status_out,
+                            "tool_actions": [
+                                a.model_dump(mode="json") for a in executor.state.tool_actions
+                            ],
+                        }
+                    )
                 return ChatTurnResult(
                     reply=timeout_msg,
                     tool_actions=list(executor.state.tool_actions),
@@ -261,11 +286,32 @@ class AgentOrchestrator(ChatTurnExecutor):
                     cart=executor.state.latest_cart,
                     input_tokens=total_input_tokens,
                     output_tokens=total_output_tokens,
+                    turn_status=status_out,
                 )
             except Exception:
-                err_msg = "Unable to complete your request right now. No automatic duplicate orders were placed."
+                had_write = any(
+                    a.tool_name in {"add_to_cart", "place_order", "cancel_order"}
+                    and a.status == "ok"
+                    for a in executor.state.tool_actions
+                )
+                err_msg = (
+                    "An error occurred after completing one or more actions. Please review your cart and orders before retrying."
+                    if had_write
+                    else "Unable to complete your request right now. No automatic duplicate orders were placed."
+                )
+                status_out = "partial" if had_write else "failed"
                 if on_event is not None:
-                    on_event({"type": "error", "code": "AI_ORCHESTRATION_ERROR", "detail": err_msg})
+                    on_event(
+                        {
+                            "type": "error",
+                            "code": "AI_ORCHESTRATION_ERROR",
+                            "detail": err_msg,
+                            "turn_status": status_out,
+                            "tool_actions": [
+                                a.model_dump(mode="json") for a in executor.state.tool_actions
+                            ],
+                        }
+                    )
                 return ChatTurnResult(
                     reply=err_msg,
                     tool_actions=list(executor.state.tool_actions),
@@ -273,18 +319,42 @@ class AgentOrchestrator(ChatTurnExecutor):
                     cart=executor.state.latest_cart,
                     input_tokens=total_input_tokens,
                     output_tokens=total_output_tokens,
+                    turn_status=status_out,
                 )
 
             total_input_tokens += llm_response.usage.input_tokens
             total_output_tokens += llm_response.usage.output_tokens
 
             if llm_response.finish_reason == "error":
-                provider_err = (
-                    llm_response.text
-                    or "The AI provider returned an error. Your cart and orders were left in a safe state."
+                had_write = any(
+                    a.tool_name in {"add_to_cart", "place_order", "cancel_order"}
+                    and a.status == "ok"
+                    for a in executor.state.tool_actions
                 )
+                status_out = "partial" if had_write else "failed"
+                if had_write:
+                    base_err = (llm_response.text or "").strip()
+                    suffix = (
+                        "Some actions completed before this error — please review your cart and orders."
+                    )
+                    provider_err = f"{base_err} {suffix}".strip() if base_err else suffix
+                else:
+                    provider_err = (
+                        llm_response.text
+                        or "The AI provider returned an error. Your cart and orders were left in a safe state."
+                    )
                 if on_event is not None:
-                    on_event({"type": "error", "code": "AI_PROVIDER_ERROR", "detail": provider_err})
+                    on_event(
+                        {
+                            "type": "error",
+                            "code": "AI_PROVIDER_ERROR",
+                            "detail": provider_err,
+                            "turn_status": status_out,
+                            "tool_actions": [
+                                a.model_dump(mode="json") for a in executor.state.tool_actions
+                            ],
+                        }
+                    )
                 return ChatTurnResult(
                     reply=provider_err,
                     tool_actions=list(executor.state.tool_actions),
@@ -292,6 +362,7 @@ class AgentOrchestrator(ChatTurnExecutor):
                     cart=executor.state.latest_cart,
                     input_tokens=total_input_tokens,
                     output_tokens=total_output_tokens,
+                    turn_status=status_out,
                 )
 
             if not llm_response.tool_calls:

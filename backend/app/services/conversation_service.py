@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.db.enums import DietType
@@ -53,6 +53,7 @@ class ChatTurnResult:
     cart: dict[str, Any] | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    turn_status: str = "completed"
 
 
 class ChatTurnExecutor(Protocol):
@@ -454,7 +455,51 @@ class ConversationService:
         if profile_row is None:
             raise NotFoundError("User profile not found", code="PROFILE_NOT_FOUND")
 
+        message_hash = self._hash_message(request.message)
+
         if request.session_id is None:
+            if request.client_message_id is not None:
+                # H-3: Serialize and deduplicate first-message retries without session_id
+                if db.bind is not None and db.bind.dialect.name == "postgresql":
+                    db.execute(
+                        text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                        {"k": f"chat_first_msg:{auth_user.user_id}:{request.client_message_id}"},
+                    )
+                existing_first = db.scalar(
+                    select(ConversationMessage)
+                    .where(
+                        ConversationMessage.user_id == auth_user.user_id,
+                        ConversationMessage.client_message_id == request.client_message_id,
+                    )
+                    .order_by(ConversationMessage.created_at.asc(), ConversationMessage.id.asc())
+                    .limit(1)
+                )
+                if existing_first is not None:
+                    if existing_first.request_content_hash != message_hash:
+                        raise ConflictError(
+                            "client_message_id was already used with different message content",
+                            code="CLIENT_MESSAGE_ID_CONFLICT",
+                        )
+                    if existing_first.response_payload is None:
+                        raise ConflictError(
+                            "Existing message turn is incomplete and cannot be replayed safely",
+                            code="INCOMPLETE_TURN_REPLAY",
+                        )
+                    existing_session_eff = self._guardrail.resolve_effective_restrictions(
+                        db,
+                        auth_user.user_id,
+                        session_id=existing_first.session_id,
+                        now=current_time,
+                    )
+                    return self._sanitize_replay_payload(
+                        db,
+                        auth_user=auth_user,
+                        session_id=existing_first.session_id,
+                        stored_payload=existing_first.response_payload,
+                        effective_restrictions=existing_session_eff,
+                        city=profile_row.default_city,
+                        current_time=current_time,
+                    )
             created = self._session_service.create_session(
                 db,
                 auth_user.user_id,
@@ -490,7 +535,6 @@ class ConversationService:
             now=current_time,
         )
 
-        message_hash = self._hash_message(request.message)
         if request.client_message_id is not None:
             existing = db.scalar(
                 select(ConversationMessage).where(
@@ -602,6 +646,7 @@ class ConversationService:
                 effective_after,
                 city=profile_row.default_city,
             ),
+            turn_status=turn_result.turn_status,
             deduplicated=False,
         )
         user_msg.response_payload = response.model_dump(mode="json")

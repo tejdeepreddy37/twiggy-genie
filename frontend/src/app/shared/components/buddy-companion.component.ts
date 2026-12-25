@@ -140,6 +140,13 @@ const BUDDY_LABELS: Record<BuddyState, string> = {
           transform: translateY(-6px);
         }
       }
+      @media (prefers-reduced-motion: reduce) {
+        .buddy-avatar-wrap,
+        .buddy-avatar-wrap[data-state] {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
     `,
   ],
 })

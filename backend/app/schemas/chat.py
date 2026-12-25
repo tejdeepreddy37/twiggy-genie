@@ -148,4 +148,5 @@ class ChatResponse(BaseModel):
     cart: dict[str, Any] | None = None
     usage: ChatUsageOut = Field(default_factory=ChatUsageOut)
     effective_restrictions: dict[str, Any]
+    turn_status: Literal["completed", "partial", "timed_out", "failed"] = "completed"
     deduplicated: bool = False

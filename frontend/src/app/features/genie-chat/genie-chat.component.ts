@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, OnInit, Output, inject, signal } from '@angular/core';
+import { Component, EventEmitter, OnDestroy, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
@@ -314,7 +314,7 @@ interface DisplayTurnTrace {
     `,
   ],
 })
-export class GenieChatComponent implements OnInit {
+export class GenieChatComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiClientService);
   readonly state = inject(AppStateService);
 
@@ -345,6 +345,10 @@ export class GenieChatComponent implements OnInit {
     if (active) {
       await this.loadSession(active);
     }
+  }
+
+  ngOnDestroy(): void {
+    this.cancelStream();
   }
 
   async selectSession(sessionId: string): Promise<void> {
@@ -472,11 +476,19 @@ export class GenieChatComponent implements OnInit {
           }),
         );
       }
+      if (abortCtrl.signal.aborted) {
+        return;
+      }
       this.draft = '';
       this.failedDraft.set(null);
       const orderPlacedInTurn = res.tool_actions.some(
         (action) => action.tool_name === 'place_order' && action.status === 'ok',
       );
+      const hasToolError = res.tool_actions.some((action) => action.status === 'error');
+      const turnFailed =
+        res.turn_status === 'failed' ||
+        res.turn_status === 'timed_out' ||
+        res.turn_status === 'partial';
       if (res.cart) {
         this.state.applyCartUpdate(res.cart, { preservePreview: Boolean(res.preview) });
       } else {
@@ -489,6 +501,15 @@ export class GenieChatComponent implements OnInit {
       }
       if (orderPlacedInTurn) {
         this.state.setBuddyState('order-placed', 'Order placed! Check Orders for tracking.', 5000);
+      } else if (turnFailed) {
+        this.state.setBuddyState(
+          'idle',
+          res.turn_status === 'partial'
+            ? 'Some actions completed — please review your cart and orders.'
+            : 'That request did not complete. Please retry safely.',
+        );
+      } else if (hasToolError) {
+        this.state.setBuddyState('idle', 'A step hit a guardrail or error — check the trace.');
       } else {
         this.state.setBuddyState('success', 'Ready! Review your options.', 3500);
       }
@@ -502,12 +523,16 @@ export class GenieChatComponent implements OnInit {
       this.state.activeSessionId.set(res.session_id);
       await Promise.all([this.loadSession(res.session_id), this.state.refreshOrders()]);
     } catch (err) {
+      if (abortCtrl.signal.aborted) {
+        this.state.setBuddyState('idle');
+        return;
+      }
       this.state.setBuddyState('idle');
       this.failedDraft.set({ text, clientMessageId: clientMsgId });
       const msg = this.state.extractError(err);
       if (msg.toLowerCase().includes('timed out') || msg.includes('429')) {
         this.errorMsg.set(
-          `${msg} Your cart and orders were not modified—click Retry Safely or browse Restaurants & Menus.`,
+          `${msg} Check your cart and orders before retrying to confirm whether any action completed.`,
         );
       } else {
         this.errorMsg.set(msg);

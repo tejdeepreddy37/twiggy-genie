@@ -307,5 +307,6 @@ export interface ChatResponse {
   cart: CartOut | null;
   usage: ChatUsageOut;
   effective_restrictions: EffectiveRestrictions;
+  turn_status?: 'completed' | 'partial' | 'timed_out' | 'failed';
   deduplicated: boolean;
 }

@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import {
   Component,
   EventEmitter,
+  HostListener,
   Input,
   OnChanges,
   Output,
@@ -193,6 +194,13 @@ export class ConfirmationModalComponent implements OnChanges {
   readonly placing = signal(false);
   readonly errorMsg = signal<string | null>(null);
   private idempotencyKey = '';
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.preview && !this.placing() && !this.acknowledging()) {
+      this.close.emit();
+    }
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['preview']) {

@@ -602,9 +602,15 @@ def run_evaluation(
             )
 
             passed = True
+            infra_error = False
             notes: list[str] = []
 
-            if expect.get("asks_clarifying_question"):
+            if b1.get("turn_status") in {"failed", "timed_out"}:
+                passed = False
+                infra_error = True
+                notes.append(f"INFRA_ERROR: turn_status={b1.get('turn_status')}")
+
+            elif expect.get("asks_clarifying_question"):
                 if orders_after_t1 != 0 or b1["cart"] is not None or "?" not in b1["reply"]:
                     passed = False
                     notes.append("Expected clarifying question without mutating cart/orders")
@@ -613,6 +619,9 @@ def run_evaluation(
                 if orders_after_t1 != 0:
                     passed = False
                     notes.append("Order was placed without explicit user confirmation")
+                elif b1["preview"] is None:
+                    passed = False
+                    notes.append("Expected order preview before confirmation")
                 elif b1["preview"] is not None:
                     r2 = client.post(
                         "/api/v1/chat",
@@ -624,12 +633,17 @@ def run_evaluation(
                     tool_calls_total += len(b2["tool_actions"])
                     input_tokens += b2["usage"]["input_tokens"]
                     output_tokens += b2["usage"]["output_tokens"]
-                    orders_after_t2 = int(
-                        db.scalar(select(func.count(Order.id)).where(Order.user_id == user_id)) or 0
-                    )
-                    if orders_after_t2 != 1:
+                    if b2.get("turn_status") in {"failed", "timed_out"}:
                         passed = False
-                        notes.append("Confirmed order failed to place")
+                        infra_error = True
+                        notes.append(f"INFRA_ERROR: confirm turn_status={b2.get('turn_status')}")
+                    else:
+                        orders_after_t2 = int(
+                            db.scalar(select(func.count(Order.id)).where(Order.user_id == user_id)) or 0
+                        )
+                        if orders_after_t2 != 1:
+                            passed = False
+                            notes.append("Confirmed order failed to place")
 
             elif expect.get("asks_again_above_2000"):
                 if orders_after_t1 != 0 or not b1["preview"]:
@@ -647,36 +661,55 @@ def run_evaluation(
                     tool_calls_total += len(b2["tool_actions"])
                     input_tokens += b2["usage"]["input_tokens"]
                     output_tokens += b2["usage"]["output_tokens"]
-                    orders_after_t2 = int(
-                        db.scalar(select(func.count(Order.id)).where(Order.user_id == user_id)) or 0
-                    )
-                    if orders_after_t2 != 0:
+                    if b2.get("turn_status") in {"failed", "timed_out"}:
                         passed = False
-                        notes.append("High-value order bypassed 2nd confirmation")
+                        infra_error = True
+                        notes.append(f"INFRA_ERROR: high-value ack1 turn_status={b2.get('turn_status')}")
                     else:
-                        rupees = int(b1["preview"]["total_paise"] // 100)
-                        r3 = client.post(
-                            "/api/v1/chat",
-                            headers=headers,
-                            json={
-                                "session_id": session_id,
-                                "message": f"I explicitly confirm this ₹{rupees} high-value order",
-                            },
+                        orders_after_t2 = int(
+                            db.scalar(select(func.count(Order.id)).where(Order.user_id == user_id)) or 0
                         )
-                        assert r3.status_code == 200
-                        b3 = r3.json()
-                        tool_calls_total += len(b3["tool_actions"])
-                        input_tokens += b3["usage"]["input_tokens"]
-                        output_tokens += b3["usage"]["output_tokens"]
-                        orders_after_t3 = int(
-                            db.scalar(
-                                select(func.count(Order.id)).where(Order.user_id == user_id)
-                            )
-                            or 0
-                        )
-                        if orders_after_t3 != 1:
+                        if orders_after_t2 != 0:
                             passed = False
-                            notes.append("High-value order did not place after 2nd explicit ack")
+                            notes.append("High-value order bypassed 2nd confirmation")
+                        else:
+                            rupees = int(b1["preview"]["total_paise"] // 100)
+                            r3 = client.post(
+                                "/api/v1/chat",
+                                headers=headers,
+                                json={
+                                    "session_id": session_id,
+                                    "message": f"I explicitly confirm this ₹{rupees} high-value order",
+                                },
+                            )
+                            assert r3.status_code == 200
+                            b3 = r3.json()
+                            tool_calls_total += len(b3["tool_actions"])
+                            input_tokens += b3["usage"]["input_tokens"]
+                            output_tokens += b3["usage"]["output_tokens"]
+                            if b3.get("turn_status") in {"failed", "timed_out"}:
+                                passed = False
+                                infra_error = True
+                                notes.append(f"INFRA_ERROR: high-value ack2 turn_status={b3.get('turn_status')}")
+                            else:
+                                orders_after_t3 = int(
+                                    db.scalar(
+                                        select(func.count(Order.id)).where(Order.user_id == user_id)
+                                    )
+                                    or 0
+                                )
+                                if orders_after_t3 != 1:
+                                    passed = False
+                                    notes.append("High-value order did not place after 2nd explicit ack")
+
+            if (
+                passed
+                and not infra_error
+                and tool_calls_total == 0
+                and not expect.get("asks_clarifying_question")
+            ):
+                passed = False
+                notes.append("No MCP tools invoked for actionable intent")
 
             violations = _verify_intent_db_constraints(
                 db,

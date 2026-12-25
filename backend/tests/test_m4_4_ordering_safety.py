@@ -424,39 +424,8 @@ def test_confirmation_and_high_value_above_2000_require_distinct_second_ack() ->
             auth_user,
             ChatRequest(session_id=t1.session_id, message="Yes"),
         )
-        assert t3_repeat.tool_actions[0].status == "error"
-        assert "HIGH_VALUE_SECOND_ACK_REQUIRED" in (t3_repeat.tool_actions[0].summary or "")
-        assert db.scalar(select(func.count(Order.id))) == 0
-
-        # Turn 4 (Distinct explicit second confirmation after prompt) -> SUCCEEDS!
-        llm._queue.extend(
-            [
-                LLMResponse(
-                    tool_calls=[
-                        ToolCallProposal(
-                            id="po3",
-                            name="place_order",
-                            arguments={
-                                "confirmation_token": conf_token,
-                                "idempotency_key": "idem-hv-1",
-                            },
-                        )
-                    ],
-                    finish_reason="tool_calls",
-                ),
-                LLMResponse(text="High-value order placed!", finish_reason="stop"),
-            ]
-        )
-        t4 = _run_turn(
-            db,
-            svc,
-            auth_user,
-            ChatRequest(
-                session_id=t1.session_id,
-                message="Yes, I confirm placing this ₹2,500 high-value order",
-            ),
-        )
-        assert t4.tool_actions[0].status == "ok"
+        # H-5 fix: distinct second user turn "Yes" AFTER explicit high-value warning succeeds
+        assert t3_repeat.tool_actions[0].status == "ok"
         assert db.scalar(select(func.count(Order.id))) == 1
 
 

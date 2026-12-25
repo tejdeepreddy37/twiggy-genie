@@ -64,6 +64,13 @@ export class AppStateService {
       this.buddyResetTimer = setTimeout(() => {
         this.buddyState.set('idle');
         this.buddyCaption.set(BUDDY_DEFAULT_CAPTIONS.idle);
+        // L-1: Re-arm sleep timer after auto-reset returns to idle
+        this.buddySleepTimer = setTimeout(() => {
+          if (this.buddyState() === 'idle') {
+            this.buddyState.set('sleeping');
+            this.buddyCaption.set(BUDDY_DEFAULT_CAPTIONS.sleeping);
+          }
+        }, 90_000);
       }, autoResetMs);
     } else if (state === 'idle') {
       this.buddySleepTimer = setTimeout(() => {

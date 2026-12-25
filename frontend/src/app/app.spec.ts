@@ -607,7 +607,7 @@ describe('Twiggy Genie Frontend', () => {
     try {
       await chatComp.send();
       expect(appState.buddyState()).toBe('idle');
-      expect(chatComp.errorMsg()).toContain('Your cart and orders were not modified');
+      expect(chatComp.errorMsg()).toContain('Check your cart and orders before retrying');
     } finally {
       globalThis.fetch = origFetch;
       appState.resetAll();
