@@ -1,11 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
-import { ALLOWED_ALLERGENS, ALLOWED_CITIES, DietType } from '../../core/models/api.models';
+import { ALLOWED_ALLERGENS, DietType } from '../../core/models/api.models';
 import { FOOD_IMAGE_PATHS } from '../../shared/models/food-images';
+import { INDIA_CITIES, IndiaCityEntry } from '../../shared/models/india-locations';
 import { AppStateService } from '../../shared/state/app-state.service';
 
 @Component({
@@ -14,64 +15,68 @@ import { AppStateService } from '../../shared/state/app-state.service';
   imports: [CommonModule, FormsModule],
   template: `
     <main class="auth-page">
-      <div class="auth-split">
-        <!-- Left Visual Hero Panel -->
-        <section class="auth-hero" aria-label="Twiggy Genie introduction">
+      <div class="auth-card" [class.register-mode]="mode() === 'register'">
+        <!-- Left Split Visual Panel (45%) -->
+        <section class="auth-visual" aria-label="Twiggy Genie brand overview">
           <img
-            class="hero-img"
+            class="visual-img"
             [src]="heroImage"
-            alt="Vibrant spread of fresh Indian dishes, dosa, paneer bowl, biryani, and healthy salads"
+            alt="Appetizing spread of Indian dishes including dosa, paneer bowl, biryani, and healthy salads"
           />
-          <div class="hero-overlay">
-            <div class="hero-brand">
-              <span class="hero-logo" aria-hidden="true">🍽️</span>
+          <div class="visual-overlay">
+            <header class="brand-lockup">
+              <div class="brand-badge" aria-hidden="true">🍽️</div>
+              <div>
+                <div class="brand-name">Twiggy Genie</div>
+                <div class="brand-tagline">AI Food &amp; Nutrition Companion</div>
+              </div>
+            </header>
+
+            <div class="visual-copy">
+              @if (mode() === 'login') {
+                <h1>Good food. Smarter choices. Better living.</h1>
+                <p>
+                  Discover amazing restaurants, explore delicious meals and let your AI food companion help you make smarter food decisions.
+                </p>
+                <div class="highlight-list">
+                  <span class="highlight-pill">✨ AI-Powered Food Assistant</span>
+                  <span class="highlight-pill">🔍 Personalized Food Discovery</span>
+                  <span class="highlight-pill">🥗 Smart Nutrition &amp; Dietary Preferences</span>
+                </div>
+              } @else {
+                <h1>Your food journey starts here.</h1>
+                <p>
+                  Create your account and experience personalized food discovery, intelligent meal planning and smarter food choices.
+                </p>
+                <div class="highlight-list">
+                  <span class="highlight-pill">🎯 Personalized Food Preferences</span>
+                  <span class="highlight-pill">✨ AI Food Recommendations</span>
+                  <span class="highlight-pill">🛡️ Dietary &amp; Allergen Awareness</span>
+                </div>
+              }
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Authentication Panel (55%) -->
+        <section class="auth-panel">
+          <div class="panel-inner">
+            <div class="mobile-brand">
+              <div class="brand-badge brand-badge-sm" aria-hidden="true">🍽️</div>
               <div>
                 <strong>Twiggy Genie</strong>
                 <small>AI Food &amp; Nutrition Companion</small>
               </div>
             </div>
 
-            <div class="hero-copy">
-              <h1>Good food that respects your rules.</h1>
-              <p>
-                Discover live restaurants, plan balanced meals, and order safely with server-enforced dietary, allergen, and budget guardrails.
-              </p>
-              <div class="hero-badges">
-                <span>🥗 Diet &amp; Allergen Safe</span>
-                <span>✨ AI Food Assistant</span>
-                <span>🧾 Verified Checkout</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Right Form Panel -->
-        <section class="auth-form-panel">
-          <div class="auth-form-wrap">
-            <div class="mobile-brand">
-              <span class="hero-logo" aria-hidden="true">🍽️</span>
-              <strong>Twiggy Genie</strong>
-            </div>
-
-            <h2 class="form-title">
-              {{ mode() === 'login' ? 'Welcome back' : 'Create your account' }}
-            </h2>
-            <p class="muted form-subtitle">
-              {{
-                mode() === 'login'
-                  ? 'Sign in to continue ordering with your saved dietary profile.'
-                  : 'Set up your dietary preferences once — enforced everywhere automatically.'
-              }}
-            </p>
-
-            <div class="tabs" role="tablist" aria-label="Authentication mode">
+            <div class="mode-tabs" role="tablist" aria-label="Authentication mode">
               <button
                 type="button"
                 role="tab"
                 [attr.aria-selected]="mode() === 'login'"
-                class="tab-btn"
+                class="mode-tab"
                 [class.active]="mode() === 'login'"
-                (click)="mode.set('login'); error.set(null)"
+                (click)="switchMode('login')"
               >
                 Sign In
               </button>
@@ -79,138 +84,242 @@ import { AppStateService } from '../../shared/state/app-state.service';
                 type="button"
                 role="tab"
                 [attr.aria-selected]="mode() === 'register'"
-                class="tab-btn"
+                class="mode-tab"
                 [class.active]="mode() === 'register'"
-                (click)="mode.set('register'); error.set(null)"
+                (click)="switchMode('register')"
               >
                 Create Account
               </button>
             </div>
 
+            <div class="panel-head">
+              <h2>{{ mode() === 'login' ? 'Welcome back!' : 'Create your account' }}</h2>
+              <p>
+                {{
+                  mode() === 'login'
+                    ? 'Sign in to continue your personalized food journey with Twiggy Genie.'
+                    : 'Set up your preferences once and enjoy a more personalized food experience.'
+                }}
+              </p>
+            </div>
+
             @if (error()) {
-              <div class="banner-error" style="margin-bottom:0.85rem;">{{ error() }}</div>
+              <div class="banner-error" role="alert" style="margin-bottom:0.9rem;">{{ error() }}</div>
+            }
+            @if (locationMessage()) {
+              <div class="banner-success" style="margin-bottom:0.9rem;">{{ locationMessage() }}</div>
             }
 
-            <form (ngSubmit)="submit()" class="form-grid">
-              <label>
-                <span>Email *</span>
-                <input
-                  class="input"
-                  type="email"
-                  name="email"
-                  placeholder="you@example.com"
-                  [(ngModel)]="email"
-                  required
-                />
-              </label>
+            <form (ngSubmit)="submit()" class="auth-form" novalidate>
+              @if (mode() === 'login') {
+                <!-- Sign In Form -->
+                <div class="field-group">
+                  <label class="field">
+                    <span>Email address *</span>
+                    <input
+                      class="auth-input"
+                      type="email"
+                      name="email"
+                      autocomplete="email"
+                      placeholder="you@example.com"
+                      [(ngModel)]="email"
+                      required
+                    />
+                  </label>
 
-              <label>
-                <span>Password * (min 8 chars)</span>
-                <div class="password-row">
-                  <input
-                    class="input"
-                    [type]="showPassword() ? 'text' : 'password'"
-                    name="password"
-                    placeholder="At least 8 characters"
-                    [(ngModel)]="password"
-                    required
-                  />
+                  <label class="field">
+                    <span>Password *</span>
+                    <div class="pwd-wrap">
+                      <input
+                        class="auth-input"
+                        [type]="showPassword() ? 'text' : 'password'"
+                        name="password"
+                        autocomplete="current-password"
+                        placeholder="Enter your password"
+                        [(ngModel)]="password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        class="pwd-toggle"
+                        (click)="showPassword.set(!showPassword())"
+                        [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+                      >
+                        {{ showPassword() ? 'Hide' : 'Show' }}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+
+                <button type="submit" class="primary-cta" [disabled]="loading()">
+                  @if (loading()) {
+                    <span class="spinner" aria-hidden="true"></span> Signing in...
+                  } @else {
+                    Sign In to Twiggy Genie
+                  }
+                </button>
+
+                <div class="divider"><span>Secure authentication</span></div>
+
+                <p class="switch-copy">
+                  New to Twiggy Genie?
+                  <button type="button" class="inline-link" (click)="switchMode('register')">
+                    Create Account
+                  </button>
+                </p>
+
+                <p class="security-note">
+                  Protected with Argon2 password hashing, signed JWT sessions, and server-side dietary guardrails.
+                </p>
+              } @else {
+                <!-- Create Account Form — 4 Logical Sections -->
+                <div class="form-section">
+                  <div class="section-title">1. Account Details</div>
+                  <label class="field">
+                    <span>Email address *</span>
+                    <input
+                      class="auth-input"
+                      type="email"
+                      name="regEmail"
+                      autocomplete="email"
+                      placeholder="you@example.com"
+                      [(ngModel)]="email"
+                      required
+                    />
+                  </label>
+
+                  <label class="field">
+                    <span>Password * (minimum 8 characters)</span>
+                    <div class="pwd-wrap">
+                      <input
+                        class="auth-input"
+                        [type]="showPassword() ? 'text' : 'password'"
+                        name="regPassword"
+                        autocomplete="new-password"
+                        placeholder="Create a strong password"
+                        [(ngModel)]="password"
+                        (ngModelChange)="passwordSignal.set($event)"
+                        required
+                      />
+                      <button
+                        type="button"
+                        class="pwd-toggle"
+                        (click)="showPassword.set(!showPassword())"
+                        [attr.aria-label]="showPassword() ? 'Hide password' : 'Show password'"
+                      >
+                        {{ showPassword() ? 'Hide' : 'Show' }}
+                      </button>
+                    </div>
+                    <div class="strength-bar" aria-live="polite">
+                      <div class="strength-track">
+                        <div
+                          class="strength-fill"
+                          [class]="'strength-' + passwordStrength().level"
+                          [style.width.%]="passwordStrength().pct"
+                        ></div>
+                      </div>
+                      <span class="strength-lbl">{{ passwordStrength().label }}</span>
+                    </div>
+                  </label>
+                </div>
+
+                <div class="form-section">
+                  <div class="section-title">2. Food Preferences</div>
+                  <div class="two-col">
+                    <label class="field">
+                      <span>Diet Preference *</span>
+                      <select class="auth-select" name="diet" [(ngModel)]="diet">
+                        <option value="veg">Vegetarian (veg)</option>
+                        <option value="jain">Jain (jain)</option>
+                        <option value="eggetarian">Eggetarian</option>
+                        <option value="nonveg">Non-Vegetarian</option>
+                      </select>
+                    </label>
+                    <label class="field">
+                      <span>City *</span>
+                      <select
+                        class="auth-select"
+                        name="city"
+                        [(ngModel)]="city"
+                        (ngModelChange)="onCityChange($event)"
+                      >
+                        @for (c of allCities; track c.name) {
+                          <option [value]="c.name">
+                            {{ c.name }} ({{ c.state }}){{ c.catalogSupported ? ' ✓' : '' }}
+                          </option>
+                        }
+                      </select>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="form-section">
+                  <div class="section-title">3. Location Details (Optional)</div>
+                  <div class="two-col">
+                    <label class="field">
+                      <span>Budget Cap (₹, Optional)</span>
+                      <input
+                        class="auth-input"
+                        type="number"
+                        min="1"
+                        name="budgetRupees"
+                        placeholder="e.g. 600"
+                        [(ngModel)]="budgetRupees"
+                      />
+                    </label>
+                    <label class="field">
+                      <span>Street Address (Optional)</span>
+                      <input
+                        class="auth-input"
+                        type="text"
+                        name="address"
+                        placeholder="House/Flat No, Street"
+                        [(ngModel)]="address"
+                      />
+                    </label>
+                  </div>
                   <button
                     type="button"
-                    class="btn btn-secondary btn-sm"
-                    style="height:40px;min-width:64px;"
-                    (click)="showPassword.set(!showPassword())"
+                    class="geo-btn"
+                    [disabled]="locating()"
+                    (click)="useCurrentLocation()"
                   >
-                    {{ showPassword() ? 'Hide' : 'Show' }}
+                    {{ locating() ? 'Requesting location permission...' : '📍 Use My Current Location (Optional)' }}
                   </button>
                 </div>
-              </label>
 
-              @if (mode() === 'register') {
-                <div class="two-col">
-                  <label>
-                    <span>Diet *</span>
-                    <select class="select" name="diet" [(ngModel)]="diet">
-                      <option value="veg">veg</option>
-                      <option value="jain">jain</option>
-                      <option value="eggetarian">eggetarian</option>
-                      <option value="nonveg">nonveg</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>City *</span>
-                    <select
-                      class="select"
-                      name="city"
-                      [(ngModel)]="city"
-                      (ngModelChange)="onCityChange($event)"
-                    >
-                      @for (c of cities; track c) {
-                        <option [value]="c">{{ c }}</option>
-                      }
-                    </select>
-                  </label>
-                </div>
-
-                <div class="two-col">
-                  <label>
-                    <span>Budget (₹, Optional)</span>
-                    <input
-                      class="input"
-                      type="number"
-                      min="1"
-                      name="budgetRupees"
-                      placeholder="e.g. 600"
-                      [(ngModel)]="budgetRupees"
-                    />
-                  </label>
-                  <label>
-                    <span>Address (Optional)</span>
-                    <input
-                      class="input"
-                      type="text"
-                      name="address"
-                      placeholder="Can also add in Profile"
-                      [(ngModel)]="address"
-                    />
-                  </label>
-                </div>
-
-                <div>
-                  <span class="field-lbl">Allergens to Exclude (Optional)</span>
-                  <div class="chips">
+                <div class="form-section">
+                  <div class="section-title">4. Dietary Restrictions &amp; Allergens</div>
+                  <div class="allergen-grid" role="group" aria-label="Allergens to exclude">
                     @for (alg of allergensList; track alg) {
-                      <label class="chip-toggle" [class.checked]="selectedAllergens().includes(alg)">
+                      <label class="allergen-chip" [class.selected]="selectedAllergens().includes(alg)">
                         <input
                           type="checkbox"
                           [checked]="selectedAllergens().includes(alg)"
                           (change)="toggleAllergen(alg)"
                         />
-                        <span>{{ alg }}</span>
+                        <span>{{ formatAllergen(alg) }}</span>
                       </label>
                     }
                   </div>
                 </div>
+
+                <button type="submit" class="primary-cta" [disabled]="loading()">
+                  @if (loading()) {
+                    <span class="spinner" aria-hidden="true"></span> Creating account...
+                  } @else {
+                    Create My Free Account
+                  }
+                </button>
+
+                <p class="switch-copy">
+                  Already have an account?
+                  <button type="button" class="inline-link" (click)="switchMode('login')">
+                    Sign In
+                  </button>
+                </p>
               }
-
-              <button
-                type="submit"
-                class="btn btn-primary submit-btn"
-                [disabled]="loading()"
-              >
-                {{
-                  loading()
-                    ? 'Please wait...'
-                    : mode() === 'login'
-                      ? 'Sign In to Twiggy Genie'
-                      : 'Create Free Account'
-                }}
-              </button>
             </form>
-
-            <p class="auth-footnote muted">
-              Your preferences, allergens, and order previews are verified server-side.
-            </p>
           </div>
         </section>
       </div>
@@ -224,235 +333,476 @@ import { AppStateService } from '../../shared/state/app-state.service';
         align-items: center;
         justify-content: center;
         padding: 1.5rem;
-        background: radial-gradient(circle at 12% 15%, #ede9fe 0%, transparent 45%),
-          radial-gradient(circle at 88% 85%, #dcfce7 0%, transparent 42%),
-          var(--bg);
+        background:
+          radial-gradient(circle at 10% 10%, rgba(167, 139, 250, 0.22) 0%, transparent 42%),
+          radial-gradient(circle at 90% 90%, rgba(110, 231, 183, 0.22) 0%, transparent 40%),
+          #f6f4fc;
       }
-      .auth-split {
+
+      .auth-card {
         width: 100%;
-        max-width: 1040px;
+        max-width: 1120px;
         min-height: 620px;
         background: #ffffff;
         border-radius: 26px;
-        border: 1px solid var(--border);
-        box-shadow: 0 24px 60px rgba(91, 33, 182, 0.12);
-        overflow: hidden;
+        border: 1px solid #e6defa;
+        box-shadow: 0 28px 70px rgba(76, 29, 149, 0.13);
         display: grid;
-        grid-template-columns: 1.05fr 1fr;
+        grid-template-columns: 45% 55%;
+        overflow: hidden;
+        transition: box-shadow 0.2s ease;
       }
-      .auth-hero {
+
+      /* Left Visual Panel */
+      .auth-visual {
         position: relative;
         min-height: 100%;
-        background: #3b0764;
+        background: #2e1065;
         overflow: hidden;
       }
-      .hero-img {
+      .visual-img {
         position: absolute;
         inset: 0;
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: center;
       }
-      .hero-overlay {
+      .visual-overlay {
         position: relative;
         z-index: 1;
         height: 100%;
-        padding: 2rem;
+        padding: 2.25rem;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
         background: linear-gradient(
           180deg,
-          rgba(46, 16, 101, 0.62) 0%,
-          rgba(46, 16, 101, 0.25) 45%,
-          rgba(30, 11, 70, 0.88) 100%
+          rgba(46, 16, 101, 0.68) 0%,
+          rgba(46, 16, 101, 0.22) 45%,
+          rgba(28, 11, 66, 0.9) 100%
         );
         color: #ffffff;
       }
-      .hero-brand {
+      .brand-lockup {
         display: flex;
         align-items: center;
-        gap: 0.7rem;
+        gap: 0.75rem;
       }
-      .hero-brand strong {
-        display: block;
-        font-size: 1.15rem;
-      }
-      .hero-brand small {
-        display: block;
-        font-size: 0.78rem;
-        opacity: 0.9;
-      }
-      .hero-logo {
-        width: 40px;
-        height: 40px;
-        border-radius: 12px;
-        background: rgba(255, 255, 255, 0.94);
+      .brand-badge {
+        width: 44px;
+        height: 44px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.95);
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        font-size: 1.2rem;
+        font-size: 1.3rem;
         flex-shrink: 0;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
       }
-      .hero-copy h1 {
-        margin: 0 0 0.5rem;
-        font-size: 1.95rem;
-        line-height: 1.18;
+      .brand-badge-sm {
+        width: 36px;
+        height: 36px;
+        font-size: 1.05rem;
+        border: 1px solid #e6defa;
+      }
+      .brand-name {
+        font-size: 1.18rem;
+        font-weight: 800;
         letter-spacing: -0.02em;
       }
-      .hero-copy p {
-        margin: 0 0 1rem;
-        font-size: 0.92rem;
-        line-height: 1.5;
+      .brand-tagline {
+        font-size: 0.78rem;
+        opacity: 0.9;
+      }
+      .visual-copy h1 {
+        margin: 0 0 0.65rem;
+        font-size: 2rem;
+        line-height: 1.16;
+        letter-spacing: -0.025em;
+      }
+      .visual-copy p {
+        margin: 0 0 1.2rem;
+        font-size: 0.94rem;
+        line-height: 1.55;
         opacity: 0.92;
+        max-width: 38ch;
       }
-      .hero-badges {
+      .highlight-list {
         display: flex;
-        flex-wrap: wrap;
-        gap: 0.45rem;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.5rem;
       }
-      .hero-badges span {
-        background: rgba(255, 255, 255, 0.18);
+      .highlight-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.36rem 0.85rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.16);
         backdrop-filter: blur(8px);
         border: 1px solid rgba(255, 255, 255, 0.28);
-        border-radius: 999px;
-        padding: 0.28rem 0.72rem;
-        font-size: 0.76rem;
+        font-size: 0.8rem;
         font-weight: 600;
       }
 
-      .auth-form-panel {
+      /* Right Auth Panel */
+      .auth-panel {
         display: flex;
         align-items: center;
         justify-content: center;
-        padding: 2.25rem 2.4rem;
+        padding: 2.25rem 2.75rem;
+        background: #ffffff;
       }
-      .auth-form-wrap {
+      .panel-inner {
         width: 100%;
-        max-width: 400px;
+        max-width: 470px;
       }
       .mobile-brand {
         display: none;
         align-items: center;
-        gap: 0.55rem;
+        gap: 0.6rem;
         margin-bottom: 1rem;
-        font-size: 1.05rem;
       }
-      .form-title {
-        margin: 0;
-        font-size: 1.55rem;
-        letter-spacing: -0.02em;
+      .mobile-brand strong {
+        display: block;
+        font-size: 1rem;
       }
-      .form-subtitle {
-        margin: 0.25rem 0 1.2rem;
-        font-size: 0.88rem;
+      .mobile-brand small {
+        display: block;
+        font-size: 0.72rem;
+        color: var(--ink-muted);
       }
-      .tabs {
+
+      .mode-tabs {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 0.35rem;
-        padding: 0.28rem;
+        gap: 0.3rem;
+        padding: 0.3rem;
         border-radius: 12px;
-        background: var(--surface-soft);
-        border: 1px solid var(--border);
-        margin-bottom: 1.1rem;
+        background: #f5f3ff;
+        border: 1px solid #e6defa;
+        margin-bottom: 1.35rem;
       }
-      .tab-btn {
+      .mode-tab {
+        height: 38px;
         border: none;
-        background: transparent;
-        color: var(--ink-muted);
-        font-weight: 700;
-        font-size: 0.86rem;
-        height: 36px;
         border-radius: 9px;
+        background: transparent;
+        color: #645e78;
+        font-weight: 700;
+        font-size: 0.88rem;
         cursor: pointer;
+        transition: all 0.18s ease;
       }
-      .tab-btn.active {
+      .mode-tab.active {
         background: #ffffff;
-        color: var(--accent-dark);
-        box-shadow: 0 2px 8px rgba(91, 33, 182, 0.1);
+        color: #5b21b6;
+        box-shadow: 0 3px 10px rgba(91, 33, 182, 0.12);
       }
-      .form-grid {
+
+      .panel-head {
+        margin-bottom: 1.15rem;
+      }
+      .panel-head h2 {
+        margin: 0;
+        font-size: 1.6rem;
+        letter-spacing: -0.02em;
+        color: #1e1b2e;
+      }
+      .panel-head p {
+        margin: 0.3rem 0 0;
+        font-size: 0.9rem;
+        color: #645e78;
+        line-height: 1.45;
+      }
+
+      .auth-form {
         display: flex;
         flex-direction: column;
-        gap: 0.85rem;
+        gap: 1rem;
       }
-      .form-grid label span,
-      .field-lbl {
-        display: block;
+      .field-group {
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+      }
+      .form-section {
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+        padding-bottom: 0.85rem;
+        border-bottom: 1px solid #efeafd;
+      }
+      .section-title {
+        font-size: 0.74rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #6d28d9;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+      }
+      .field span {
         font-size: 0.82rem;
         font-weight: 600;
-        margin-bottom: 0.28rem;
+        color: #2d2640;
       }
-      .password-row {
+      .auth-input,
+      .auth-select {
+        width: 100%;
+        height: 44px;
+        border-radius: 11px;
+        border: 1px solid #ddd6fe;
+        background: #faf9ff;
+        padding: 0 0.85rem;
+        font-size: 0.9rem;
+        color: #1e1b2e;
+        outline: none;
+        transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+      }
+      .auth-input:focus,
+      .auth-select:focus {
+        border-color: #7c3aed;
+        background: #ffffff;
+        box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
+      }
+
+      .pwd-wrap {
+        position: relative;
         display: flex;
-        gap: 0.45rem;
         align-items: center;
       }
+      .pwd-wrap .auth-input {
+        padding-right: 4.25rem;
+      }
+      .pwd-toggle {
+        position: absolute;
+        right: 0.45rem;
+        border: none;
+        background: #ede9fe;
+        color: #5b21b6;
+        font-size: 0.76rem;
+        font-weight: 700;
+        padding: 0.32rem 0.65rem;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .pwd-toggle:hover {
+        background: #ddd6fe;
+      }
+
+      .strength-bar {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        margin-top: 0.15rem;
+      }
+      .strength-track {
+        flex: 1;
+        height: 5px;
+        border-radius: 999px;
+        background: #ede9fe;
+        overflow: hidden;
+      }
+      .strength-fill {
+        height: 100%;
+        border-radius: 999px;
+        transition: width 0.2s ease, background 0.2s ease;
+      }
+      .strength-empty { background: transparent; }
+      .strength-weak { background: #ef4444; }
+      .strength-fair { background: #f59e0b; }
+      .strength-good { background: #7c3aed; }
+      .strength-strong { background: #10b981; }
+      .strength-lbl {
+        font-size: 0.74rem;
+        font-weight: 600;
+        color: #645e78;
+        min-width: 72px;
+        text-align: right;
+      }
+
       .two-col {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 0.7rem;
+        gap: 0.75rem;
       }
-      .chips {
+      .geo-btn {
+        align-self: flex-start;
+        border: 1px dashed #c4b5fd;
+        background: #f5f3ff;
+        color: #5b21b6;
+        border-radius: 10px;
+        padding: 0.42rem 0.8rem;
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .geo-btn:hover {
+        background: #ede9fe;
+      }
+      .allergen-grid {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.4rem;
+        gap: 0.42rem;
       }
-      .chip-toggle {
+      .allergen-chip {
         display: inline-flex;
         align-items: center;
-        gap: 0.3rem;
-        padding: 0.26rem 0.58rem;
-        border: 1px solid var(--border);
+        gap: 0.35rem;
+        padding: 0.32rem 0.72rem;
         border-radius: 999px;
-        font-size: 0.78rem;
+        border: 1px solid #ddd6fe;
+        background: #faf9ff;
+        font-size: 0.8rem;
+        font-weight: 500;
+        color: #2d2640;
         cursor: pointer;
-        background: #ffffff;
+        transition: all 0.15s ease;
       }
-      .chip-toggle.checked {
-        background: var(--accent-soft);
-        border-color: var(--accent);
-        color: var(--accent-dark);
+      .allergen-chip input {
+        accent-color: #7c3aed;
+      }
+      .allergen-chip.selected {
+        background: #ede9fe;
+        border-color: #7c3aed;
+        color: #4c1d95;
         font-weight: 600;
       }
-      .submit-btn {
+
+      .primary-cta {
         width: 100%;
-        height: 44px;
-        margin-top: 0.3rem;
+        height: 46px;
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, #7c3aed 0%, #5b21b6 100%);
+        color: #ffffff;
+        font-size: 0.94rem;
+        font-weight: 700;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        box-shadow: 0 8px 20px rgba(109, 40, 217, 0.28);
+        transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
       }
-      .auth-footnote {
-        margin: 1rem 0 0;
-        font-size: 0.76rem;
-        text-align: center;
+      .primary-cta:hover:not(:disabled) {
+        transform: translateY(-1px);
+        box-shadow: 0 12px 26px rgba(109, 40, 217, 0.35);
+      }
+      .primary-cta:disabled {
+        opacity: 0.65;
+        cursor: not-allowed;
+      }
+      .spinner {
+        width: 16px;
+        height: 16px;
+        border: 2px solid rgba(255, 255, 255, 0.4);
+        border-top-color: #ffffff;
+        border-radius: 50%;
+        animation: authSpin 0.7s linear infinite;
+      }
+      @keyframes authSpin {
+        to { transform: rotate(360deg); }
       }
 
-      @media (max-width: 860px) {
-        .auth-page {
-          padding: 0.9rem;
+      .divider {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        color: #9ca3af;
+        font-size: 0.74rem;
+        margin: 0.1rem 0;
+      }
+      .divider::before,
+      .divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: #ede9fe;
+      }
+      .switch-copy {
+        margin: 0;
+        text-align: center;
+        font-size: 0.86rem;
+        color: #645e78;
+      }
+      .inline-link {
+        border: none;
+        background: transparent;
+        color: #6d28d9;
+        font-weight: 700;
+        font-size: 0.86rem;
+        cursor: pointer;
+        padding: 0 0.15rem;
+      }
+      .inline-link:hover {
+        text-decoration: underline;
+      }
+      .security-note {
+        margin: 0;
+        text-align: center;
+        font-size: 0.75rem;
+        color: #7c7591;
+        line-height: 1.45;
+      }
+
+      @media (max-width: 960px) {
+        .auth-card {
+          grid-template-columns: 42% 58%;
         }
-        .auth-split {
-          grid-template-columns: 1fr;
-          min-height: auto;
-          max-width: 480px;
+        .auth-panel {
+          padding: 1.75rem 1.85rem;
         }
-        .auth-hero {
-          min-height: 220px;
+        .visual-overlay {
+          padding: 1.6rem;
         }
-        .hero-overlay {
-          padding: 1.25rem;
-        }
-        .hero-copy h1 {
-          font-size: 1.35rem;
-        }
-        .hero-copy p {
-          display: none;
-        }
-        .auth-form-panel {
-          padding: 1.5rem 1.35rem;
+        .visual-copy h1 {
+          font-size: 1.55rem;
         }
       }
-      @media (max-width: 520px) {
+
+      @media (max-width: 760px) {
+        .auth-page {
+          padding: 0.75rem;
+          align-items: flex-start;
+        }
+        .auth-card {
+          grid-template-columns: 1fr;
+          min-height: auto;
+          max-width: 520px;
+          border-radius: 20px;
+        }
+        .auth-visual {
+          min-height: 170px;
+        }
+        .visual-overlay {
+          padding: 1.15rem 1.25rem;
+        }
+        .visual-copy h1 {
+          font-size: 1.25rem;
+          margin-bottom: 0.25rem;
+        }
+        .visual-copy p,
+        .highlight-list {
+          display: none;
+        }
+        .auth-panel {
+          padding: 1.4rem 1.2rem 1.8rem;
+        }
+        .panel-head h2 {
+          font-size: 1.38rem;
+        }
+      }
+
+      @media (max-width: 500px) {
         .two-col {
           grid-template-columns: 1fr;
         }
@@ -466,14 +816,17 @@ export class AuthPageComponent {
   private readonly router = inject(Router);
 
   readonly heroImage = FOOD_IMAGE_PATHS.authHero;
+  readonly allCities: readonly IndiaCityEntry[] = INDIA_CITIES;
+  readonly allergensList = ALLOWED_ALLERGENS;
+
   readonly mode = signal<'login' | 'register'>('login');
   readonly showPassword = signal(false);
   readonly loading = signal(false);
+  readonly locating = signal(false);
   readonly error = signal<string | null>(null);
+  readonly locationMessage = signal<string | null>(null);
   readonly selectedAllergens = signal<string[]>([]);
-
-  readonly allergensList = ALLOWED_ALLERGENS;
-  readonly cities = ALLOWED_CITIES;
+  readonly passwordSignal = signal('');
 
   email = '';
   password = '';
@@ -483,6 +836,33 @@ export class AuthPageComponent {
   address = '';
   lat: number | null = null;
   lng: number | null = null;
+
+  readonly passwordStrength = computed(() => {
+    const val = this.passwordSignal();
+    if (!val) return { level: 'empty', pct: 0, label: 'Min 8 chars' };
+    let score = 0;
+    if (val.length >= 8) score += 1;
+    if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score += 1;
+    if (/\d/.test(val)) score += 1;
+    if (/[^A-Za-z0-9]/.test(val)) score += 1;
+    if (score <= 1) return { level: 'weak', pct: 25, label: 'Weak' };
+    if (score === 2) return { level: 'fair', pct: 50, label: 'Fair' };
+    if (score === 3) return { level: 'good', pct: 75, label: 'Good' };
+    return { level: 'strong', pct: 100, label: 'Strong' };
+  });
+
+  switchMode(next: 'login' | 'register'): void {
+    this.mode.set(next);
+    this.error.set(null);
+    this.locationMessage.set(null);
+  }
+
+  formatAllergen(alg: string): string {
+    return alg
+      .split('_')
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
 
   onCityChange(nextCity: string): void {
     this.city = nextCity;
@@ -494,6 +874,29 @@ export class AuthPageComponent {
     const cur = this.selectedAllergens();
     this.selectedAllergens.set(
       cur.includes(allergen) ? cur.filter((a) => a !== allergen) : [...cur, allergen],
+    );
+  }
+
+  useCurrentLocation(): void {
+    this.error.set(null);
+    this.locationMessage.set(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      this.error.set('Browser geolocation is unavailable. You can add your address later in Profile.');
+      return;
+    }
+    this.locating.set(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        this.lat = Number(pos.coords.latitude.toFixed(6));
+        this.lng = Number(pos.coords.longitude.toFixed(6));
+        this.locating.set(false);
+        this.locationMessage.set('Current location captured for your profile.');
+      },
+      () => {
+        this.locating.set(false);
+        this.error.set('Location permission denied. You can select your city manually.');
+      },
+      { timeout: 8000 },
     );
   }
 
