@@ -856,6 +856,78 @@ describe('Twiggy Genie Frontend', () => {
     appState.resetAll();
   });
 
+  it('renders HealthPageComponent in planner mode with Breakfast/Lunch/Snacks/Dinner slots from real API dishes', async () => {
+    const appState = TestBed.inject(AppStateService);
+    const httpMock = TestBed.inject(HttpTestingController);
+    appState.resetAll();
+
+    const fixture = TestBed.createComponent(HealthPageComponent);
+    fixture.componentRef.setInput('mode', 'planner');
+    fixture.detectChanges();
+
+    const restReq = httpMock.expectOne((r) => r.url.includes('/api/v1/restaurants'));
+    restReq.flush({
+      items: [
+        {
+          id: 'R301',
+          name: 'Millet Bistro',
+          city: 'Bengaluru',
+          cuisine: 'Healthy',
+          lat: 12.91,
+          lng: 77.61,
+          price_band: 2,
+          rating: 4.8,
+          open_hours: '08:00-22:00',
+          is_open: true,
+        },
+      ],
+      total: 1,
+    });
+    await Promise.resolve();
+    const menuReq = httpMock.expectOne((r) => r.url.includes('/api/v1/restaurants/R301/menu'));
+    menuReq.flush({
+      restaurant: {
+        id: 'R301',
+        name: 'Millet Bistro',
+        city: 'Bengaluru',
+        cuisine: 'Healthy',
+        lat: 12.91,
+        lng: 77.61,
+        price_band: 2,
+        rating: 4.8,
+        open_hours: '08:00-22:00',
+        is_open: true,
+      },
+      dishes: [
+        {
+          id: 'D301',
+          restaurant_id: 'R301',
+          name: 'Ragi Idli',
+          veg_type: 'veg',
+          jain_friendly: true,
+          spice_level: 1,
+          allergens: [],
+          price_paise: 12000,
+          prep_minutes: 15,
+          rating: 4.7,
+        },
+      ],
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent || '';
+    expect(text).toContain('Daily Meal Planner');
+    expect(text).toContain('Breakfast');
+    expect(text).toContain('Lunch');
+    expect(text).toContain('Snacks');
+    expect(text).toContain('Dinner');
+    expect(text).toContain('Ragi Idli');
+
+    appState.resetAll();
+    httpMock.verify();
+  });
+
   it('toggles restaurant favourites in CatalogPageComponent', async () => {
     const appState = TestBed.inject(AppStateService);
     const httpMock = TestBed.inject(HttpTestingController);

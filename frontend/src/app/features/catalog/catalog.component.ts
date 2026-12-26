@@ -19,9 +19,38 @@ import { AppStateService } from '../../shared/state/app-state.service';
   template: `
     <div class="catalog-layout">
       <section class="card">
-        <h2 style="margin:0 0 0.75rem;font-size:1.15rem;">Discover Restaurants</h2>
+        <div class="discover-head">
+          <div>
+            <h2 style="margin:0;font-size:1.2rem;">Discover Restaurants</h2>
+            <p class="muted" style="margin:0.2rem 0 0;font-size:0.83rem;">
+              Live catalog filtered by your
+              <strong>{{ state.profile()?.diet || 'veg' }}</strong> diet
+              @if (state.profile()?.allergens?.length) {
+                · Excludes <strong>{{ state.profile()?.allergens?.join(', ') }}</strong>
+              }
+              @if (state.profile()?.default_budget_paise) {
+                · Budget {{ state.profile()!.default_budget_paise! | paiseToRupees }}
+              }
+            </p>
+          </div>
+          <span class="badge badge-lavender">{{ visibleRestaurants().length }} shown</span>
+        </div>
+
+        <div class="cuisine-chips" role="group" aria-label="Cuisine quick filters">
+          @for (c of cuisineChips; track c) {
+            <button
+              type="button"
+              class="cuisine-chip"
+              [class.active]="selectedCuisineChip() === c"
+              (click)="applyCuisineChip(c)"
+            >
+              {{ c }}
+            </button>
+          }
+        </div>
+
         <div class="filter-bar">
-          <select class="select" [(ngModel)]="city" (ngModelChange)="search()">
+          <select class="select" [(ngModel)]="city" (ngModelChange)="search()" aria-label="City">
             <option value="">All cities</option>
             @for (c of cities; track c) {
               <option [value]="c">{{ c }}</option>
@@ -30,22 +59,28 @@ import { AppStateService } from '../../shared/state/app-state.service';
           <input
             class="input"
             type="text"
-            placeholder="Cuisine or keyword..."
+            placeholder="Search restaurant or cuisine..."
             [(ngModel)]="query"
             (keyup.enter)="search()"
           />
-          <select class="select" [(ngModel)]="priceBand" (ngModelChange)="search()">
+          <select class="select" [(ngModel)]="priceBand" (ngModelChange)="search()" aria-label="Price range">
             <option [ngValue]="null">Any price</option>
             <option [ngValue]="1">₹ Budget</option>
             <option [ngValue]="2">₹₹ Mid-range</option>
             <option [ngValue]="3">₹₹₹ Premium</option>
             <option [ngValue]="4">₹₹₹₹ Fine dining</option>
           </select>
+          <select class="select" [(ngModel)]="sortBy" aria-label="Sort restaurants">
+            <option value="recommended">Sort: Recommended</option>
+            <option value="rating">Sort: Rating (High → Low)</option>
+            <option value="price_asc">Sort: Price (Low → High)</option>
+            <option value="price_desc">Sort: Price (High → Low)</option>
+          </select>
           <label class="open-check">
             <input type="checkbox" [(ngModel)]="openOnly" (ngModelChange)="search()" />
             <span>Open only</span>
           </label>
-          <label class="open-check">
+          <label class="fav-check">
             <input type="checkbox" [(ngModel)]="favouritesOnly" />
             <span>Favourites</span>
           </label>
@@ -58,22 +93,35 @@ import { AppStateService } from '../../shared/state/app-state.service';
 
         @if (loadingRestaurants()) {
           <p class="muted" style="margin-top:0.85rem;">Loading restaurants...</p>
-        } @else if (!restaurants().length) {
-          <p class="muted" style="margin-top:0.85rem;">
-            No restaurants matched your current filters or profile city.
-          </p>
+        } @else if (!visibleRestaurants().length) {
+          <div class="empty-discover">
+            <strong>
+              {{ favouritesOnly ? 'No favourite restaurants saved yet.' : 'No restaurants matched your current filters.' }}
+            </strong>
+            <p class="muted" style="margin:0.25rem 0 0.65rem;font-size:0.84rem;">
+              {{ favouritesOnly ? 'Tap the heart icon on any restaurant card to save it here.' : 'Try clearing the keyword or switching price/open filters.' }}
+            </p>
+            @if (favouritesOnly) {
+              <button type="button" class="btn btn-secondary btn-sm" (click)="favouritesOnly = false">
+                Show All Restaurants
+              </button>
+            } @else {
+              <button type="button" class="btn btn-secondary btn-sm" (click)="resetFilters()">
+                Reset Filters
+              </button>
+            }
+          </div>
         } @else {
           <div class="rest-grid">
             @for (r of visibleRestaurants(); track r.id) {
               <div class="rest-card" [class.selected]="selectedMenu()?.restaurant?.id === r.id">
-                <div class="rest-top">
-                  <button type="button" class="rest-open-btn" (click)="openMenu(r.id)">
-                    <strong>{{ r.name }}</strong>
-                  </button>
+                <div class="rest-banner">
+                  <span class="rest-cuisine-tag">{{ r.cuisine }}</span>
                   <div style="display:flex;align-items:center;gap:0.35rem;">
                     <button
                       type="button"
                       class="fav-btn"
+                      [class.active]="state.favouriteRestaurantIds().includes(r.id)"
                       [attr.aria-label]="'Toggle favourite ' + r.name"
                       [attr.aria-pressed]="state.favouriteRestaurantIds().includes(r.id)"
                       (click)="state.toggleFavouriteRestaurant(r.id)"
@@ -85,15 +133,25 @@ import { AppStateService } from '../../shared/state/app-state.service';
                     </span>
                   </div>
                 </div>
+                <div class="rest-top">
+                  <button type="button" class="rest-open-btn" (click)="openMenu(r.id)">
+                    <strong>{{ r.name }}</strong>
+                  </button>
+                  <span class="badge badge-neutral">★ {{ r.rating }}</span>
+                </div>
                 <button type="button" class="rest-meta-btn" (click)="openMenu(r.id)">
-                  <div class="muted" style="font-size:0.83rem;">
-                    {{ r.cuisine }} · {{ r.city }} · ★ {{ r.rating }}
+                  <div class="muted" style="font-size:0.82rem;">
+                    {{ r.city }} · {{ priceTier(r.price_band) }} · Hours {{ r.open_hours }}
                   </div>
-                  <div class="muted" style="font-size:0.78rem;margin-top:0.25rem;">
-                    Hours {{ r.open_hours }}
-                    @if (r.min_eta_minutes) {
-                      · from {{ r.min_eta_minutes }} min
-                    }
+                  <div class="rest-card-foot">
+                    <span class="muted" style="font-size:0.78rem;">
+                      @if (r.min_eta_minutes) {
+                        From {{ r.min_eta_minutes }} min
+                      } @else {
+                        Live menu available
+                      }
+                    </span>
+                    <span class="view-menu-link">View Menu →</span>
                   </div>
                 </button>
               </div>
@@ -212,11 +270,81 @@ import { AppStateService } from '../../shared/state/app-state.service';
         flex-direction: column;
         gap: 1rem;
       }
+      .discover-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        margin-bottom: 0.75rem;
+      }
+      .cuisine-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin-bottom: 0.75rem;
+      }
+      .cuisine-chip {
+        border: 1px solid var(--border);
+        background: var(--surface-soft);
+        color: var(--ink);
+        padding: 0.3rem 0.72rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .cuisine-chip.active {
+        background: var(--accent-soft);
+        border-color: var(--accent);
+        color: var(--accent-dark);
+      }
       .filter-bar {
-        display: grid;
-        grid-template-columns: 1fr 1.4fr 1fr auto auto;
-        gap: 0.55rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
         align-items: center;
+      }
+      .filter-bar .select {
+        flex: 1 1 135px;
+        min-width: 120px;
+      }
+      .filter-bar .input {
+        flex: 2 1 180px;
+        min-width: 160px;
+      }
+      .empty-discover {
+        margin-top: 0.9rem;
+        padding: 1rem;
+        border-radius: 14px;
+        border: 1px dashed var(--border);
+        background: var(--surface-soft);
+      }
+      .rest-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.45rem 0.6rem;
+        border-radius: 10px;
+        background: linear-gradient(120deg, var(--accent-soft) 0%, #ecfdf5 100%);
+      }
+      .rest-cuisine-tag {
+        font-size: 0.75rem;
+        font-weight: 700;
+        color: var(--accent-dark);
+      }
+      .rest-card-foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.4rem;
+        margin-top: 0.35rem;
+      }
+      .view-menu-link {
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--accent-dark);
       }
       .open-check,
       .fav-check {
@@ -361,19 +489,59 @@ export class CatalogPageComponent implements OnInit {
   readonly menuError = signal<string | null>(null);
   readonly cartNotice = signal<string | null>(null);
 
+  readonly cuisineChips = [
+    'All',
+    'South Indian',
+    'North Indian',
+    'Chinese',
+    'Healthy',
+    'Biryani',
+    'Street Food',
+  ];
+  readonly selectedCuisineChip = signal<string>('All');
+
   city = '';
   query = '';
   priceBand: number | null = null;
+  sortBy: 'recommended' | 'rating' | 'price_asc' | 'price_desc' = 'recommended';
   openOnly = true;
   favouritesOnly = false;
   vegFilter: VegType | '' = '';
   jainOnly = false;
 
+  priceTier(band: number): string {
+    return '₹'.repeat(Math.max(1, Math.min(4, band || 1)));
+  }
+
+  applyCuisineChip(chip: string): void {
+    this.selectedCuisineChip.set(chip);
+    this.query = chip === 'All' ? '' : chip;
+    void this.search();
+  }
+
+  resetFilters(): void {
+    this.query = '';
+    this.priceBand = null;
+    this.openOnly = true;
+    this.favouritesOnly = false;
+    this.selectedCuisineChip.set('All');
+    void this.search();
+  }
+
   visibleRestaurants(): RestaurantSummary[] {
-    const list = this.restaurants();
-    if (!this.favouritesOnly) return list;
-    const favs = this.state.favouriteRestaurantIds();
-    return list.filter((r) => favs.includes(r.id));
+    let list = [...this.restaurants()];
+    if (this.favouritesOnly) {
+      const favs = this.state.favouriteRestaurantIds();
+      list = list.filter((r) => favs.includes(r.id));
+    }
+    if (this.sortBy === 'rating') {
+      list.sort((a, b) => b.rating - a.rating);
+    } else if (this.sortBy === 'price_asc') {
+      list.sort((a, b) => a.price_band - b.price_band || b.rating - a.rating);
+    } else if (this.sortBy === 'price_desc') {
+      list.sort((a, b) => b.price_band - a.price_band || b.rating - a.rating);
+    }
+    return list;
   }
 
   async ngOnInit(): Promise<void> {

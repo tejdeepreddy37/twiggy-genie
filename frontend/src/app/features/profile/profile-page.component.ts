@@ -77,7 +77,7 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
       <form (ngSubmit)="save()" class="form-grid" style="margin-top:1rem;">
         <div class="two-col">
           <label>
-            <span>Dietary Preference</span>
+            <span>Dietary Preference *</span>
             <select class="select" name="diet" [(ngModel)]="diet">
               <option value="veg">veg</option>
               <option value="jain">jain</option>
@@ -86,7 +86,7 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
             </select>
           </label>
           <label>
-            <span>Default City</span>
+            <span>Default City *</span>
             <select class="select" name="city" [(ngModel)]="city" (ngModelChange)="onCityChange($event)">
               @for (c of cities; track c) {
                 <option [value]="c">{{ c }}</option>
@@ -97,7 +97,7 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
 
         <div class="two-col">
           <label>
-            <span>Delivery Area / Locality</span>
+            <span>Delivery Area / Locality (Required for checkout)</span>
             <select class="select" name="locality" [(ngModel)]="selectedLocality" (ngModelChange)="selectLocality($event)">
               <option value="">Select delivery area...</option>
               @for (loc of localitiesForCity(); track loc.label) {
@@ -122,17 +122,18 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
 
         <div class="two-col">
           <label>
-            <span>Default Budget (₹ Rupees)</span>
+            <span>Default Budget (₹ Rupees, Optional)</span>
             <input
               class="input"
               type="number"
               min="1"
+              placeholder="e.g. 600"
               name="budgetRupees"
               [(ngModel)]="budgetRupees"
             />
           </label>
           <label>
-            <span>Delivery Street Address (required before checkout)</span>
+            <span>Delivery Street Address (Required before checkout)</span>
             <input
               class="input"
               type="text"
@@ -143,7 +144,7 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
           </label>
         </div>
 
-        <div class="location-summary">
+        <div class="location-summary" [class.location-ready]="lat !== null && lng !== null">
           <strong>Delivery Location Review:</strong>
           <span>
             {{ city }}
@@ -151,16 +152,16 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
               · {{ selectedLocality }}
             }
             @if (lat !== null && lng !== null) {
-              · Coordinates confirmed
+              · Coordinates confirmed (ready for checkout &amp; ETA)
             } @else {
-              · Location not yet selected
+              · Location not yet selected (choose a Delivery Area or click Use My Current Location before checkout)
             }
           </span>
         </div>
 
         <div>
           <span style="display:block;font-size:0.85rem;font-weight:600;margin-bottom:0.4rem;">
-            Allergens Strictly Excluded
+            Allergens Strictly Excluded (Optional)
           </span>
           <div class="chips">
             @for (alg of allergensList; track alg) {

@@ -10,6 +10,7 @@ import {
   OrderPreviewResponse,
 } from '../../core/models/api.models';
 import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
+import { resolvePetStateImage } from '../../shared/models/pet-catalog';
 import { AppStateService } from '../../shared/state/app-state.service';
 
 interface DisplayTurnTrace {
@@ -26,11 +27,18 @@ interface DisplayTurnTrace {
   template: `
     <div class="chat-shell card">
       <div class="chat-header">
-        <div>
-          <h2 style="margin:0;font-size:1.15rem;">Twiggy Genie Assistant</h2>
-          <p class="muted" style="margin:0.15rem 0 0;font-size:0.83rem;">
-            Every recommendation, cart update, and preview is backed by MCP tool execution & server guardrails.
-          </p>
+        <div class="chat-title-wrap">
+          <div class="pet-avatar-pill">
+            @if (petAvatarSrc(); as src) {
+              <img [src]="src" [alt]="state.selectedPet().name" width="32" height="32" />
+            }
+            <div>
+              <h2 style="margin:0;font-size:1.12rem;">Twiggy Genie Assistant</h2>
+              <p class="muted" style="margin:0.1rem 0 0;font-size:0.8rem;">
+                With {{ state.selectedPet().name }} · MCP tool execution &amp; server-enforced safety rules
+              </p>
+            </div>
+          </div>
         </div>
         <div class="session-controls">
           <select
@@ -69,11 +77,34 @@ interface DisplayTurnTrace {
         @if (loadingHistory()) {
           <p class="muted">Loading conversation history...</p>
         } @else if (!messages().length) {
-          <div class="empty-chat">
-            <strong>Ask Genie what you're craving.</strong>
-            <p class="muted" style="margin:0.35rem 0 0;font-size:0.88rem;">
-              Try: "Search vegetarian restaurants in Bengaluru" or ask Genie to swap dishes or check your cart.
-            </p>
+          <div class="welcome-panel">
+            <div class="welcome-hero">
+              @if (petAvatarSrc(); as src) {
+                <img [src]="src" [alt]="state.selectedPet().name" class="welcome-pet" />
+              }
+              <div>
+                <span class="badge badge-lavender">{{ state.selectedPet().name }} · Ready</span>
+                <h3 style="margin:0.35rem 0 0.2rem;font-size:1.05rem;">
+                  What are you craving today?
+                </h3>
+                <p class="muted" style="margin:0;font-size:0.85rem;">
+                  Ask Genie to search open restaurants, filter by your
+                  <strong>{{ state.profile()?.diet || 'veg' }}</strong> diet, build a cart, or preview your order.
+                </p>
+              </div>
+            </div>
+            <div class="starter-grid">
+              @for (card of starterCards; track card.title) {
+                <button
+                  type="button"
+                  class="starter-card"
+                  (click)="draft = card.prompt; state.setBuddyState('listening', 'Ready when you hit Send!')"
+                >
+                  <strong>{{ card.title }}</strong>
+                  <span class="muted">{{ card.subtitle }}</span>
+                </button>
+              }
+            </div>
           </div>
         } @else {
           @for (msg of messages(); track msg.id) {
@@ -214,10 +245,21 @@ interface DisplayTurnTrace {
         gap: 0.75rem;
         flex-wrap: wrap;
       }
+      .pet-avatar-pill {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+      }
+      .pet-avatar-pill img {
+        border-radius: 10px;
+        background: var(--accent-soft);
+        object-fit: contain;
+      }
       .session-controls {
         display: flex;
         gap: 0.45rem;
         align-items: center;
+        flex-wrap: wrap;
       }
       .quick-prompts {
         display: flex;
@@ -226,38 +268,85 @@ interface DisplayTurnTrace {
       }
       .chip-btn {
         border: 1px solid var(--border);
-        background: var(--surface-muted);
+        background: var(--surface-soft);
+        color: var(--ink);
         border-radius: 999px;
-        padding: 0.25rem 0.65rem;
+        padding: 0.28rem 0.7rem;
         font-size: 0.78rem;
+        font-weight: 600;
         cursor: pointer;
       }
+      .chip-btn:hover {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+      }
       .messages-pane {
-        min-height: 280px;
-        max-height: 420px;
+        min-height: 320px;
+        max-height: 440px;
         overflow-y: auto;
         display: flex;
         flex-direction: column;
-        gap: 0.65rem;
-        padding: 0.75rem;
+        gap: 0.75rem;
+        padding: 0.9rem;
         background: var(--bg);
-        border-radius: 12px;
+        border-radius: 14px;
         border: 1px solid var(--border);
       }
-      .empty-chat {
-        margin: auto;
-        text-align: center;
-        max-width: 420px;
+      .welcome-panel {
+        margin: auto 0;
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+      }
+      .welcome-hero {
+        display: flex;
+        align-items: center;
+        gap: 0.85rem;
+        padding: 0.85rem;
+        background: #ffffff;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+      }
+      .welcome-pet {
+        width: 58px;
+        height: 58px;
+        object-fit: contain;
+        border-radius: 12px;
+        background: var(--accent-soft);
+        padding: 0.2rem;
+        flex-shrink: 0;
+      }
+      .starter-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.55rem;
+      }
+      .starter-card {
+        text-align: left;
+        padding: 0.65rem 0.75rem;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: #ffffff;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+        font-size: 0.82rem;
+      }
+      .starter-card:hover {
+        border-color: var(--accent);
+        background: var(--surface-soft);
       }
       .msg-bubble {
-        padding: 0.6rem 0.8rem;
-        border-radius: 12px;
+        padding: 0.7rem 0.9rem;
+        border-radius: 14px;
         max-width: 85%;
+        line-height: 1.45;
       }
       .msg-user {
         align-self: flex-end;
-        background: var(--accent-soft);
-        border: 1px solid #fed7aa;
+        background: linear-gradient(135deg, #ede9fe, #f3e8ff);
+        border: 1px solid #c4b5fd;
       }
       .msg-assistant {
         align-self: flex-start;
@@ -312,9 +401,15 @@ interface DisplayTurnTrace {
         gap: 0.5rem;
       }
       @media (max-width: 640px) {
+        .starter-grid {
+          grid-template-columns: 1fr;
+        }
         .messages-pane {
-          min-height: 150px;
-          max-height: 210px;
+          min-height: 220px;
+          max-height: 320px;
+        }
+        .msg-bubble {
+          max-width: 95%;
         }
       }
     `,
@@ -344,7 +439,34 @@ export class GenieChatComponent implements OnInit, OnDestroy {
     'Check my current cart',
   ];
 
+  readonly starterCards = [
+    {
+      title: 'Find open restaurants',
+      subtitle: 'Search your city with diet & allergen filters active',
+      prompt: 'Search open restaurants near me that match my dietary profile',
+    },
+    {
+      title: 'Budget-friendly meal',
+      subtitle: 'Discover dishes under ₹300 and add to cart',
+      prompt: 'Find a tasty meal under ₹300 and show options',
+    },
+    {
+      title: 'High-protein options',
+      subtitle: 'Explore protein-rich meals within your diet',
+      prompt: 'Suggest high-protein meals from open restaurants',
+    },
+    {
+      title: 'Review cart & checkout',
+      subtitle: 'Check items, preview ETA, or confirm order',
+      prompt: 'Check my current cart and preview the order',
+    },
+  ];
+
   draft = '';
+
+  petAvatarSrc(): string | null {
+    return resolvePetStateImage(this.state.selectedPet(), this.state.buddyState());
+  }
 
   async ngOnInit(): Promise<void> {
     const active = this.state.activeSessionId();

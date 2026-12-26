@@ -53,16 +53,17 @@ import { AppStateService } from '../../shared/state/app-state.service';
 
         <form (ngSubmit)="submit()" class="form-grid">
           <label>
-            <span>Email</span>
-            <input class="input" type="email" name="email" [(ngModel)]="email" required />
+            <span>Email *</span>
+            <input class="input" type="email" name="email" placeholder="you@example.com" [(ngModel)]="email" required />
           </label>
           <label>
-            <span>Password (min 8 chars)</span>
+            <span>Password * (min 8 chars)</span>
             <div class="password-row">
               <input
                 class="input"
                 [type]="showPassword() ? 'text' : 'password'"
                 name="password"
+                placeholder="At least 8 characters"
                 [(ngModel)]="password"
                 required
               />
@@ -262,17 +263,26 @@ export class AuthPageComponent {
 
   async submit(): Promise<void> {
     if (this.loading()) return;
+    const cleanEmail = this.email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      this.error.set('Please enter a valid email address.');
+      return;
+    }
+    if (!this.password || this.password.length < 8) {
+      this.error.set('Password must be at least 8 characters.');
+      return;
+    }
     this.loading.set(true);
     this.error.set(null);
     try {
       if (this.mode() === 'login') {
         await firstValueFrom(
-          this.auth.login({ email: this.email.trim(), password: this.password }),
+          this.auth.login({ email: cleanEmail, password: this.password }),
         );
       } else {
         await firstValueFrom(
           this.auth.register({
-            email: this.email.trim(),
+            email: cleanEmail,
             password: this.password,
             profile: {
               diet: this.diet,
