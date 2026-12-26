@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, EventEmitter, OnInit, Output, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
 import { OrderStatus } from '../../core/models/api.models';
@@ -40,7 +40,16 @@ const LIFECYCLE_STEPS: OrderStatus[] = [
       }
 
       @if (!state.orders().length) {
-        <p class="muted" style="margin-top:1rem;">No orders placed yet.</p>
+        <div class="empty-orders">
+          <div class="empty-ico" aria-hidden="true">🧾</div>
+          <h3 style="margin:0;font-size:1.1rem;">No orders placed yet</h3>
+          <p class="muted" style="margin:0.3rem 0 0.9rem;max-width:42ch;font-size:0.88rem;">
+            Once you place an order, real-time tracking steps (PLACED, ACCEPTED, PREPARING, OUT_FOR_DELIVERY, DELIVERED) will appear here.
+          </p>
+          <button type="button" class="btn btn-primary" (click)="discover.emit()">
+            Discover Restaurants →
+          </button>
+        </div>
       } @else {
         <div class="orders-list">
           @for (order of state.orders(); track order.id) {
@@ -140,6 +149,29 @@ const LIFECYCLE_STEPS: OrderStatus[] = [
         justify-content: space-between;
         align-items: flex-start;
         gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+      .empty-orders {
+        margin-top: 1rem;
+        padding: 2.25rem 1.25rem;
+        border-radius: 16px;
+        border: 1px dashed var(--border);
+        background: var(--surface-soft);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+      }
+      .empty-ico {
+        width: 58px;
+        height: 58px;
+        border-radius: 18px;
+        background: var(--accent-soft);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.65rem;
+        margin-bottom: 0.7rem;
       }
       .orders-list {
         display: flex;
@@ -196,6 +228,8 @@ const LIFECYCLE_STEPS: OrderStatus[] = [
 export class OrdersPageComponent implements OnInit {
   private readonly api = inject(ApiClientService);
   readonly state = inject(AppStateService);
+
+  @Output() discover = new EventEmitter<void>();
   readonly lifecycleSteps = LIFECYCLE_STEPS;
 
   readonly cancellingId = signal<string | null>(null);

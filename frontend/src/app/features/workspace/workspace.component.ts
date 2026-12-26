@@ -266,7 +266,7 @@ export type ActiveTab =
               />
             }
             @case ('orders') {
-              <app-orders-page />
+              <app-orders-page (discover)="selectTab('catalog')" />
             }
             @case ('health') {
               <app-health-page mode="health" (askGenieForPlan)="selectTab('chat')" />

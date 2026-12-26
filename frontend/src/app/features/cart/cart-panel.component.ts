@@ -49,6 +49,23 @@ import { AppStateService } from '../../shared/state/app-state.service';
       }
 
       @if (state.cart(); as cart) {
+        <section class="cart-kpis" aria-label="Cart summary metrics">
+          <div class="card ckpi">
+            <span class="muted ckpi-lbl">Items in Cart</span>
+            <strong class="ckpi-val">{{ totalItemCount() }}</strong>
+          </div>
+          <div class="card ckpi">
+            <span class="muted ckpi-lbl">Cart Subtotal</span>
+            <strong class="ckpi-val">{{ cart.total_paise | paiseToRupees }}</strong>
+          </div>
+          <div class="card ckpi">
+            <span class="muted ckpi-lbl">Delivery Check</span>
+            <strong class="ckpi-val" [class.ok]="!missingDelivery()">
+              {{ missingDelivery() ? 'Address Needed' : 'Ready' }}
+            </strong>
+          </div>
+        </section>
+
         @if (!cart.items.length) {
           <section class="card empty-cart">
             <div class="empty-icon" aria-hidden="true">🛒</div>
@@ -207,6 +224,23 @@ import { AppStateService } from '../../shared/state/app-state.service';
         display: flex;
         flex-direction: column;
         gap: 1rem;
+      }
+      .cart-kpis {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0.85rem;
+      }
+      .ckpi {
+        padding: 0.85rem 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+      }
+      .ckpi-lbl { font-size: 0.78rem; font-weight: 600; }
+      .ckpi-val { font-size: 1.2rem; font-weight: 800; color: var(--ink); }
+      .ckpi-val.ok { color: #166534; }
+      @media (max-width: 600px) {
+        .cart-kpis { grid-template-columns: 1fr; }
       }
       .page-head {
         display: flex;
