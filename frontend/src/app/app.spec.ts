@@ -12,8 +12,11 @@ import { BuddyCompanionComponent } from './shared/components/buddy-companion.com
 import { RoamingPetStageComponent } from './shared/components/roaming-pet-stage.component';
 import { BuddyRigComponent } from './shared/components/buddy-rig.component';
 import { AuthPageComponent } from './features/auth/auth-page.component';
+import { HealthPageComponent } from './features/health/health-page.component';
+import { HomeDashboardComponent } from './features/home/home-dashboard.component';
 import { OrdersPageComponent } from './features/orders/orders-page.component';
 import { ProfilePageComponent } from './features/profile/profile-page.component';
+import { WorkspaceComponent } from './features/workspace/workspace.component';
 import { PaiseToRupeesPipe } from './shared/pipes/paise-to-rupees.pipe';
 import { AppStateService, BuddyState } from './shared/state/app-state.service';
 import { ALLOWED_CITIES } from './core/models/api.models';
@@ -766,5 +769,189 @@ describe('Twiggy Genie Frontend', () => {
     for (const selector of expectedBones) {
       expect(svg!.querySelector(selector), `missing bone ${selector}`).toBeTruthy();
     }
+  });
+
+  it('renders HomeDashboardComponent with goal selection, daily progress, companion, and live recommendations', async () => {
+    const appState = TestBed.inject(AppStateService);
+    const httpMock = TestBed.inject(HttpTestingController);
+    appState.profile.set({
+      diet: 'veg',
+      allergens: [],
+      default_budget_paise: 50000,
+      default_city: 'Bengaluru',
+      default_address: 'BTM Layout',
+      default_lat: 12.91,
+      default_lng: 77.61,
+      version: 1,
+    });
+
+    const fixture = TestBed.createComponent(HomeDashboardComponent);
+    fixture.detectChanges();
+
+    const req = httpMock.expectOne((r) => r.url.includes('/api/v1/restaurants'));
+    req.flush({
+      items: [
+        {
+          id: 'R101',
+          name: 'Green Bowl Kitchen',
+          city: 'Bengaluru',
+          cuisine: 'Healthy',
+          lat: 12.91,
+          lng: 77.61,
+          price_band: 2,
+          rating: 4.7,
+          open_hours: '09:00-23:00',
+          is_open: true,
+          min_eta_minutes: 25,
+        },
+      ],
+      total: 1,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.textContent).toContain('Your Daily Progress');
+    expect(el.textContent).toContain('Switch Pet');
+    expect(el.textContent).toContain('Green Bowl Kitchen');
+    expect(el.querySelector('app-buddy-companion')).toBeTruthy();
+
+    const highProteinBtn = Array.from(el.querySelectorAll('.goal-chip')).find((b) =>
+      b.textContent?.includes('High Protein'),
+    ) as HTMLButtonElement | undefined;
+    expect(highProteinBtn).toBeTruthy();
+    highProteinBtn!.click();
+    fixture.detectChanges();
+    expect(appState.foodGoal()).toBe('High Protein');
+
+    appState.resetAll();
+    httpMock.verify();
+  });
+
+  it('logs and removes personal meals in HealthPageComponent', () => {
+    const appState = TestBed.inject(AppStateService);
+    appState.resetAll();
+
+    const fixture = TestBed.createComponent(HealthPageComponent);
+    const comp = fixture.componentInstance;
+    fixture.detectChanges();
+
+    const initialCount = appState.mealLogs().length;
+    comp.mealName = 'Paneer Millet Bowl';
+    comp.calories = 580;
+    comp.proteinG = 32;
+    comp.carbsG = 54;
+    comp.fatG = 16;
+    comp.addMeal();
+    fixture.detectChanges();
+
+    expect(appState.mealLogs().length).toBe(initialCount + 1);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Paneer Millet Bowl');
+
+    const addedId = appState.mealLogs()[0].id;
+    appState.removeMealLog(addedId);
+    fixture.detectChanges();
+    expect(appState.mealLogs().length).toBe(initialCount);
+
+    appState.resetAll();
+  });
+
+  it('toggles restaurant favourites in CatalogPageComponent', async () => {
+    const appState = TestBed.inject(AppStateService);
+    const httpMock = TestBed.inject(HttpTestingController);
+    appState.resetAll();
+
+    const fixture = TestBed.createComponent(CatalogPageComponent);
+    fixture.detectChanges();
+
+    const req = httpMock.expectOne((r) => r.url.includes('/api/v1/restaurants'));
+    req.flush({
+      items: [
+        {
+          id: 'R202',
+          name: 'FitBite Kitchen',
+          city: 'Bengaluru',
+          cuisine: 'Healthy',
+          lat: 12.91,
+          lng: 77.61,
+          price_band: 2,
+          rating: 4.6,
+          open_hours: '09:00-23:00',
+          is_open: true,
+          min_eta_minutes: 22,
+        },
+      ],
+      total: 1,
+    });
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const favBtn = (fixture.nativeElement as HTMLElement).querySelector(
+      '.fav-btn',
+    ) as HTMLButtonElement | null;
+    expect(favBtn).toBeTruthy();
+    expect(appState.favouriteRestaurantIds().includes('R202')).toBe(false);
+
+    favBtn!.click();
+    fixture.detectChanges();
+    expect(appState.favouriteRestaurantIds().includes('R202')).toBe(true);
+
+    appState.resetAll();
+    httpMock.verify();
+  });
+
+  it('renders WorkspaceComponent desktop sidebar and routes global search to Discover', () => {
+    const appState = TestBed.inject(AppStateService);
+    const httpMock = TestBed.inject(HttpTestingController);
+    appState.resetAll();
+
+    const fixture = TestBed.createComponent(WorkspaceComponent);
+    const comp = fixture.componentInstance;
+    fixture.detectChanges();
+
+    // Flush initial workspace bootstrap calls if any
+    for (const req of httpMock.match(() => true)) {
+      if (req.request.url.includes('/api/v1/restaurants')) {
+        req.flush({ items: [], total: 0 });
+      } else if (req.request.url.includes('/api/v1/cart')) {
+        req.flush({ id: 'c1', restaurant_id: null, restaurant_name: null, items: [], total_paise: 0, version: 1 });
+      } else if (req.request.url.includes('/api/v1/orders')) {
+        req.flush({ orders: [] });
+      } else if (req.request.url.includes('/api/v1/chat/sessions')) {
+        req.flush({ sessions: [] });
+      } else if (req.request.url.includes('/profile')) {
+        req.flush({
+          diet: 'veg',
+          allergens: [],
+          default_budget_paise: 60000,
+          default_city: 'Bengaluru',
+          default_address: null,
+          default_lat: null,
+          default_lng: null,
+          version: 1,
+        });
+      }
+    }
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('.sidebar-nav')).toBeTruthy();
+    expect(el.textContent).toContain('Home');
+    expect(el.textContent).toContain('Genie AI');
+    expect(el.textContent).toContain('Discover');
+    expect(el.textContent).toContain('My Health');
+
+    comp.searchDraft = 'Biryani';
+    comp.submitGlobalSearch();
+    fixture.detectChanges();
+    expect(appState.globalSearchQuery()).toBe('Biryani');
+    expect(comp.activeTab()).toBe('catalog');
+
+    for (const req of httpMock.match(() => true)) {
+      if (req.request.url.includes('/api/v1/restaurants')) {
+        req.flush({ items: [], total: 0 });
+      }
+    }
+    appState.resetAll();
   });
 });

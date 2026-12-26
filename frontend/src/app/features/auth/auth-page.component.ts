@@ -58,7 +58,22 @@ import { AppStateService } from '../../shared/state/app-state.service';
           </label>
           <label>
             <span>Password (min 8 chars)</span>
-            <input class="input" type="password" name="password" [(ngModel)]="password" required />
+            <div class="password-row">
+              <input
+                class="input"
+                [type]="showPassword() ? 'text' : 'password'"
+                name="password"
+                [(ngModel)]="password"
+                required
+              />
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="showPassword.set(!showPassword())"
+              >
+                {{ showPassword() ? 'Hide' : 'Show' }}
+              </button>
+            </div>
           </label>
 
           @if (mode() === 'register') {
@@ -182,6 +197,11 @@ import { AppStateService } from '../../shared/state/app-state.service';
         font-weight: 600;
         margin-bottom: 0.25rem;
       }
+      .password-row {
+        display: flex;
+        gap: 0.45rem;
+        align-items: center;
+      }
       .two-col {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -216,6 +236,7 @@ export class AuthPageComponent {
   private readonly router = inject(Router);
 
   readonly mode = signal<'login' | 'register'>('login');
+  readonly showPassword = signal(false);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly selectedAllergens = signal<string[]>([]);

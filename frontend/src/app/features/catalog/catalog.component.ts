@@ -45,6 +45,10 @@ import { AppStateService } from '../../shared/state/app-state.service';
             <input type="checkbox" [(ngModel)]="openOnly" (ngModelChange)="search()" />
             <span>Open only</span>
           </label>
+          <label class="open-check">
+            <input type="checkbox" [(ngModel)]="favouritesOnly" />
+            <span>Favourites</span>
+          </label>
           <button type="button" class="btn btn-primary" (click)="search()">Search</button>
         </div>
 
@@ -60,29 +64,39 @@ import { AppStateService } from '../../shared/state/app-state.service';
           </p>
         } @else {
           <div class="rest-grid">
-            @for (r of restaurants(); track r.id) {
-              <button
-                type="button"
-                class="rest-card"
-                [class.selected]="selectedMenu()?.restaurant?.id === r.id"
-                (click)="openMenu(r.id)"
-              >
+            @for (r of visibleRestaurants(); track r.id) {
+              <div class="rest-card" [class.selected]="selectedMenu()?.restaurant?.id === r.id">
                 <div class="rest-top">
-                  <strong>{{ r.name }}</strong>
-                  <span class="badge" [class.badge-veg]="r.is_open" [class.badge-nonveg]="!r.is_open">
-                    {{ r.is_open ? 'Open' : 'Closed' }}
-                  </span>
+                  <button type="button" class="rest-open-btn" (click)="openMenu(r.id)">
+                    <strong>{{ r.name }}</strong>
+                  </button>
+                  <div style="display:flex;align-items:center;gap:0.35rem;">
+                    <button
+                      type="button"
+                      class="fav-btn"
+                      [attr.aria-label]="'Toggle favourite ' + r.name"
+                      [attr.aria-pressed]="state.favouriteRestaurantIds().includes(r.id)"
+                      (click)="state.toggleFavouriteRestaurant(r.id)"
+                    >
+                      {{ state.favouriteRestaurantIds().includes(r.id) ? '♥' : '♡' }}
+                    </button>
+                    <span class="badge" [class.badge-veg]="r.is_open" [class.badge-nonveg]="!r.is_open">
+                      {{ r.is_open ? 'Open' : 'Closed' }}
+                    </span>
+                  </div>
                 </div>
-                <div class="muted" style="font-size:0.83rem;">
-                  {{ r.cuisine }} · {{ r.city }} · ★ {{ r.rating }}
-                </div>
-                <div class="muted" style="font-size:0.78rem;margin-top:0.25rem;">
-                  Hours {{ r.open_hours }}
-                  @if (r.min_eta_minutes) {
-                    · from {{ r.min_eta_minutes }} min
-                  }
-                </div>
-              </button>
+                <button type="button" class="rest-meta-btn" (click)="openMenu(r.id)">
+                  <div class="muted" style="font-size:0.83rem;">
+                    {{ r.cuisine }} · {{ r.city }} · ★ {{ r.rating }}
+                  </div>
+                  <div class="muted" style="font-size:0.78rem;margin-top:0.25rem;">
+                    Hours {{ r.open_hours }}
+                    @if (r.min_eta_minutes) {
+                      · from {{ r.min_eta_minutes }} min
+                    }
+                  </div>
+                </button>
+              </div>
             }
           </div>
         }
@@ -159,6 +173,7 @@ import { AppStateService } from '../../shared/state/app-state.service';
                         <span><strong>Spice:</strong> {{ dish.spice_level }}/5</span>
                         <span><strong>Prep time:</strong> {{ dish.prep_minutes }} min</span>
                         <span><strong>Allergens:</strong> {{ dish.allergens.length ? dish.allergens.join(', ') : 'No tracked allergens' }}</span>
+                        <span><strong>Nutrition note:</strong> Nutritional breakdown not provided by restaurant</span>
                       </div>
                     }
                   </div>
@@ -203,7 +218,8 @@ import { AppStateService } from '../../shared/state/app-state.service';
         gap: 0.55rem;
         align-items: center;
       }
-      .open-check {
+      .open-check,
+      .fav-check {
         display: inline-flex;
         align-items: center;
         gap: 0.35rem;
@@ -217,12 +233,19 @@ import { AppStateService } from '../../shared/state/app-state.service';
         margin-top: 0.9rem;
       }
       .rest-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
         text-align: left;
         border: 1px solid var(--border);
-        border-radius: 12px;
+        border-radius: 14px;
         background: var(--surface);
         padding: 0.75rem;
-        cursor: pointer;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      }
+      .rest-card:hover {
+        border-color: #c4b5fd;
+        box-shadow: 0 8px 20px rgba(109, 40, 217, 0.08);
       }
       .rest-card.selected {
         border-color: var(--accent);
@@ -233,6 +256,45 @@ import { AppStateService } from '../../shared/state/app-state.service';
         justify-content: space-between;
         align-items: center;
         gap: 0.4rem;
+      }
+      .rest-open-btn {
+        background: none;
+        border: 0;
+        padding: 0;
+        font: inherit;
+        font-weight: 700;
+        color: var(--text);
+        text-align: left;
+        cursor: pointer;
+        flex: 1;
+        min-width: 0;
+      }
+      .rest-meta-btn {
+        background: none;
+        border: 0;
+        padding: 0;
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .fav-btn {
+        border: 1px solid var(--border);
+        background: #fff;
+        color: var(--muted);
+        border-radius: 999px;
+        width: 28px;
+        height: 28px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        font-size: 0.9rem;
+        flex-shrink: 0;
+      }
+      .fav-btn.active {
+        color: #be123c;
+        background: #ffe4e6;
+        border-color: #fecdd3;
       }
       .menu-header {
         display: flex;
@@ -286,7 +348,7 @@ import { AppStateService } from '../../shared/state/app-state.service';
 })
 export class CatalogPageComponent implements OnInit {
   private readonly api = inject(ApiClientService);
-  private readonly state = inject(AppStateService);
+  readonly state = inject(AppStateService);
 
   readonly cities = ALLOWED_CITIES;
   readonly restaurants = signal<RestaurantSummary[]>([]);
@@ -303,13 +365,25 @@ export class CatalogPageComponent implements OnInit {
   query = '';
   priceBand: number | null = null;
   openOnly = true;
+  favouritesOnly = false;
   vegFilter: VegType | '' = '';
   jainOnly = false;
+
+  visibleRestaurants(): RestaurantSummary[] {
+    const list = this.restaurants();
+    if (!this.favouritesOnly) return list;
+    const favs = this.state.favouriteRestaurantIds();
+    return list.filter((r) => favs.includes(r.id));
+  }
 
   async ngOnInit(): Promise<void> {
     const prof = this.state.profile();
     if (prof?.default_city) {
       this.city = prof.default_city;
+    }
+    const globalQ = this.state.globalSearchQuery();
+    if (globalQ) {
+      this.query = globalQ;
     }
     await this.search();
   }
