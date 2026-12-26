@@ -238,6 +238,9 @@ export class WorkspaceComponent implements OnInit {
   selectTab(tab: ActiveTab): void {
     this.activeTab.set(tab);
     this.mobileMenuOpen.set(false);
+    if (tab !== 'orders') {
+      this.orderPlacedBanner.set(null);
+    }
   }
 
   async ngOnInit(): Promise<void> {
