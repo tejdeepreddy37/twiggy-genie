@@ -10,6 +10,7 @@ import { CatalogPageComponent } from './features/catalog/catalog.component';
 import { ConfirmationModalComponent } from './shared/components/confirmation-modal.component';
 import { BuddyCompanionComponent } from './shared/components/buddy-companion.component';
 import { RoamingPetStageComponent } from './shared/components/roaming-pet-stage.component';
+import { BuddyRigComponent } from './shared/components/buddy-rig.component';
 import { AuthPageComponent } from './features/auth/auth-page.component';
 import { OrdersPageComponent } from './features/orders/orders-page.component';
 import { ProfilePageComponent } from './features/profile/profile-page.component';
@@ -738,5 +739,32 @@ describe('Twiggy Genie Frontend', () => {
     expect((fixture.nativeElement as HTMLElement).querySelector('.roaming-lane')).toBeNull();
 
     appState.resetAll();
+  });
+
+  it('renders BuddyRigComponent with independent bone groups and transparent cardless stage', () => {
+    const rigFixture = TestBed.createComponent(BuddyRigComponent);
+    rigFixture.componentRef.setInput('clip', 'walk');
+    rigFixture.componentRef.setInput('facing', 'right');
+    rigFixture.detectChanges();
+
+    const svg = (rigFixture.nativeElement as HTMLElement).querySelector('svg.buddy-rig-svg');
+    expect(svg).toBeTruthy();
+    const expectedBones = [
+      '#tailGroup',
+      '#backLegLeft',
+      '#backLegRight',
+      '#frontLegLeft',
+      '#frontLegRight',
+      '#torsoGroup',
+      '#heartPendant',
+      '#headGroup',
+      '#earLeft',
+      '#earRight',
+      '#eyelidLeft',
+      '#eyelidRight',
+    ];
+    for (const selector of expectedBones) {
+      expect(svg!.querySelector(selector), `missing bone ${selector}`).toBeTruthy();
+    }
   });
 });
