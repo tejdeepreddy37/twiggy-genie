@@ -20,23 +20,64 @@ import { AppStateService } from '../state/app-state.service';
       [attr.aria-label]="pet().name + ' Companion'"
     >
       <div class="buddy-main">
-        <div class="buddy-avatar-wrap" [attr.data-state]="state.buddyState()">
-          @if (imageSrc() && !imageFailed()) {
-            <img
-              class="buddy-avatar"
-              [src]="imageSrc()!"
-              [alt]="pet().name + ' ' + pet().title + ' — ' + stateLabel()"
-              width="96"
-              height="96"
-              loading="lazy"
-              (error)="imageFailed.set(true)"
-            />
-          } @else {
-            <div class="pet-emblem" [attr.aria-label]="pet().name + ' — ' + stateLabel()">
-              <span class="pet-monogram" aria-hidden="true">{{ pet().monogram }}</span>
-            </div>
+        <div
+          class="buddy-avatar-wrap"
+          [attr.data-state]="state.buddyState()"
+          (click)="onStageInteract()"
+          [title]="state.buddyState() === 'sleeping' ? 'Click to wake ' + pet().name : pet().name"
+        >
+          <div class="pet-motion-body">
+            @if (imageSrc() && !imageFailed()) {
+              <img
+                class="buddy-avatar"
+                [src]="imageSrc()!"
+                [alt]="pet().name + ' ' + pet().title + ' — ' + stateLabel()"
+                width="96"
+                height="96"
+                loading="lazy"
+                (error)="imageFailed.set(true)"
+              />
+            } @else {
+              <div class="pet-emblem" [attr.aria-label]="pet().name + ' — ' + stateLabel()">
+                <span class="pet-monogram" aria-hidden="true">{{ pet().monogram }}</span>
+              </div>
+            }
+          </div>
+
+          <!-- State-driven motion overlays (pure CSS, zero external network deps) -->
+          @switch (state.buddyState()) {
+            @case ('listening') {
+              <span class="fx-ring fx-ring-1" aria-hidden="true"></span>
+              <span class="fx-ring fx-ring-2" aria-hidden="true"></span>
+            }
+            @case ('typing') {
+              <span class="fx-typing-pill" aria-hidden="true">
+                <i></i><i></i><i></i>
+              </span>
+            }
+            @case ('thinking') {
+              <span class="fx-thought" aria-hidden="true">💭</span>
+            }
+            @case ('searching') {
+              <span class="fx-scan-beam" aria-hidden="true"></span>
+            }
+            @case ('success') {
+              <span class="fx-sparkle fx-s1" aria-hidden="true">✨</span>
+              <span class="fx-sparkle fx-s2" aria-hidden="true">✨</span>
+            }
+            @case ('order-placed') {
+              <span class="fx-confetti fx-c1" aria-hidden="true"></span>
+              <span class="fx-confetti fx-c2" aria-hidden="true"></span>
+              <span class="fx-confetti fx-c3" aria-hidden="true"></span>
+              <span class="fx-confetti fx-c4" aria-hidden="true"></span>
+            }
+            @case ('sleeping') {
+              <span class="fx-zzz fx-z1" aria-hidden="true">Z</span>
+              <span class="fx-zzz fx-z2" aria-hidden="true">z</span>
+            }
           }
         </div>
+
         <div class="buddy-copy">
           <div class="buddy-head">
             <div>
@@ -103,16 +144,24 @@ import { AppStateService } from '../state/app-state.service';
         gap: 0.85rem;
       }
       .buddy-avatar-wrap {
-        width: 84px;
-        height: 84px;
+        position: relative;
+        width: 88px;
+        height: 88px;
         flex-shrink: 0;
-        border-radius: 16px;
+        border-radius: 18px;
         overflow: hidden;
         background: var(--pet-soft, #ffffff);
         border: 1px solid var(--border);
         display: grid;
         place-items: center;
-        transition: transform 0.25s ease;
+        cursor: pointer;
+      }
+      .pet-motion-body {
+        width: 100%;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        will-change: transform;
       }
       .buddy-avatar {
         width: 100%;
@@ -127,23 +176,170 @@ import { AppStateService } from '../state/app-state.service';
         background: var(--pet-soft, var(--surface-muted));
       }
       .pet-monogram {
-        font-size: 2.35rem;
+        font-size: 2.4rem;
         line-height: 1;
       }
-      .buddy-avatar-wrap[data-state='idle'] {
-        animation: buddyBreathe 3.2s ease-in-out infinite;
+
+      /* 1. Idle: gentle floating & subtle bounce */
+      .buddy-avatar-wrap[data-state='idle'] .pet-motion-body {
+        animation: petIdleFloat 2.8s ease-in-out infinite;
       }
-      .buddy-avatar-wrap[data-state='searching'] {
-        animation: buddyScan 1.4s ease-in-out infinite;
+      /* 2. Listening: attentive head-tilt & acoustic pulse */
+      .buddy-avatar-wrap[data-state='listening'] .pet-motion-body {
+        animation: petListenTilt 1.3s ease-in-out infinite;
       }
-      .buddy-avatar-wrap[data-state='thinking'],
-      .buddy-avatar-wrap[data-state='typing'] {
-        animation: buddyPulse 1.2s ease-in-out infinite;
+      /* 3. Typing: rhythmic 3-beat bob */
+      .buddy-avatar-wrap[data-state='typing'] .pet-motion-body {
+        animation: petTypingBob 0.75s ease-in-out infinite;
       }
-      .buddy-avatar-wrap[data-state='order-placed'],
-      .buddy-avatar-wrap[data-state='success'] {
-        animation: buddyCelebrate 0.7s ease-out 2;
+      /* 4. Thinking: thoughtful float & slight sway */
+      .buddy-avatar-wrap[data-state='thinking'] .pet-motion-body {
+        animation: petThinkHover 2s ease-in-out infinite;
       }
+      /* 5. Searching: brisk side-to-side scan */
+      .buddy-avatar-wrap[data-state='searching'] .pet-motion-body {
+        animation: petSearchScan 1.1s ease-in-out infinite;
+      }
+      /* 6. Success: excited jump & squash-stretch */
+      .buddy-avatar-wrap[data-state='success'] .pet-motion-body {
+        animation: petSuccessJump 0.75s cubic-bezier(0.28, 0.84, 0.42, 1) 3;
+      }
+      /* 7. Order Placed: energetic celebration hop & wiggle */
+      .buddy-avatar-wrap[data-state='order-placed'] .pet-motion-body {
+        animation: petCelebrateHop 0.65s ease-in-out infinite;
+      }
+      /* 8. Sleeping: slow calm breathing */
+      .buddy-avatar-wrap[data-state='sleeping'] .pet-motion-body {
+        animation: petSleepBreathe 3.8s ease-in-out infinite;
+        opacity: 0.92;
+      }
+
+      /* State-driven overlays */
+      .fx-ring {
+        position: absolute;
+        inset: 6px;
+        border-radius: 14px;
+        border: 2px solid var(--pet-accent, var(--accent));
+        opacity: 0;
+        pointer-events: none;
+      }
+      .fx-ring-1 {
+        animation: fxPulseRing 1.5s ease-out infinite;
+      }
+      .fx-ring-2 {
+        animation: fxPulseRing 1.5s ease-out 0.75s infinite;
+      }
+      .fx-typing-pill {
+        position: absolute;
+        bottom: 5px;
+        right: 5px;
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 3px 6px;
+        display: inline-flex;
+        gap: 3px;
+        pointer-events: none;
+      }
+      .fx-typing-pill i {
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: var(--pet-accent, var(--accent));
+        display: block;
+        animation: fxDotBounce 0.9s infinite ease-in-out;
+      }
+      .fx-typing-pill i:nth-child(2) {
+        animation-delay: 0.15s;
+      }
+      .fx-typing-pill i:nth-child(3) {
+        animation-delay: 0.3s;
+      }
+      .fx-thought {
+        position: absolute;
+        top: 3px;
+        right: 4px;
+        font-size: 0.95rem;
+        pointer-events: none;
+        animation: fxFloatUp 1.8s ease-in-out infinite;
+      }
+      .fx-scan-beam {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(234, 88, 12, 0.22) 50%,
+          transparent 100%
+        );
+        pointer-events: none;
+        animation: fxSweep 1.2s linear infinite;
+      }
+      .fx-sparkle {
+        position: absolute;
+        font-size: 0.95rem;
+        pointer-events: none;
+        animation: fxPop 0.9s ease-in-out infinite;
+      }
+      .fx-s1 {
+        top: 4px;
+        left: 5px;
+      }
+      .fx-s2 {
+        top: 6px;
+        right: 5px;
+        animation-delay: 0.35s;
+      }
+      .fx-confetti {
+        position: absolute;
+        width: 7px;
+        height: 7px;
+        border-radius: 2px;
+        pointer-events: none;
+        animation: fxConfettiFall 1.1s ease-out infinite;
+      }
+      .fx-c1 {
+        top: 4px;
+        left: 14px;
+        background: #ea580c;
+      }
+      .fx-c2 {
+        top: 4px;
+        right: 14px;
+        background: #16a34a;
+        animation-delay: 0.2s;
+      }
+      .fx-c3 {
+        top: 10px;
+        left: 40px;
+        background: #2563eb;
+        animation-delay: 0.4s;
+      }
+      .fx-c4 {
+        top: 8px;
+        right: 32px;
+        background: #db2777;
+        animation-delay: 0.6s;
+      }
+      .fx-zzz {
+        position: absolute;
+        font-weight: 800;
+        color: #2563eb;
+        pointer-events: none;
+        animation: fxZzzRise 2.4s ease-in-out infinite;
+      }
+      .fx-z1 {
+        top: 6px;
+        right: 10px;
+        font-size: 0.85rem;
+      }
+      .fx-z2 {
+        top: 14px;
+        right: 20px;
+        font-size: 0.68rem;
+        animation-delay: 0.9s;
+      }
+
       .buddy-copy {
         flex: 1;
         min-width: 0;
@@ -197,45 +393,165 @@ import { AppStateService } from '../state/app-state.service';
         font-size: 1.25rem;
         line-height: 1;
       }
-      @keyframes buddyBreathe {
+
+      @keyframes petIdleFloat {
         0%,
+        100% {
+          transform: translateY(0) scale(1);
+        }
+        50% {
+          transform: translateY(-5px) scale(1.02);
+        }
+      }
+      @keyframes petListenTilt {
+        0%,
+        100% {
+          transform: rotate(-5deg) scale(1.02);
+        }
+        50% {
+          transform: rotate(4deg) scale(1.04);
+        }
+      }
+      @keyframes petTypingBob {
+        0%,
+        100% {
+          transform: translateY(0) scaleY(1);
+        }
+        50% {
+          transform: translateY(-4px) scaleY(0.97);
+        }
+      }
+      @keyframes petThinkHover {
+        0%,
+        100% {
+          transform: translateY(0) rotate(0deg);
+        }
+        50% {
+          transform: translateY(-6px) rotate(2deg);
+        }
+      }
+      @keyframes petSearchScan {
+        0%,
+        100% {
+          transform: translateX(-5px) rotate(-3deg);
+        }
+        50% {
+          transform: translateX(5px) rotate(3deg);
+        }
+      }
+      @keyframes petSuccessJump {
+        0%,
+        100% {
+          transform: translateY(0) scale(1);
+        }
+        45% {
+          transform: translateY(-10px) scale(1.06);
+        }
+      }
+      @keyframes petCelebrateHop {
+        0%,
+        100% {
+          transform: translateY(0) rotate(0deg) scale(1);
+        }
+        25% {
+          transform: translateY(-9px) rotate(-5deg) scale(1.06);
+        }
+        75% {
+          transform: translateY(-7px) rotate(5deg) scale(1.06);
+        }
+      }
+      @keyframes petSleepBreathe {
+        0%,
+        100% {
+          transform: scale(0.98) translateY(1px);
+        }
+        50% {
+          transform: scale(1.03) translateY(-2px);
+        }
+      }
+
+      @keyframes fxPulseRing {
+        0% {
+          transform: scale(0.85);
+          opacity: 0.7;
+        }
+        100% {
+          transform: scale(1.12);
+          opacity: 0;
+        }
+      }
+      @keyframes fxDotBounce {
+        0%,
+        80%,
         100% {
           transform: translateY(0);
         }
-        50% {
-          transform: translateY(-2px);
+        40% {
+          transform: translateY(-4px);
         }
       }
-      @keyframes buddyScan {
-        0%,
-        100% {
-          transform: rotate(-2deg);
-        }
-        50% {
-          transform: rotate(2deg);
-        }
-      }
-      @keyframes buddyPulse {
-        0%,
-        100% {
-          transform: scale(1);
-        }
-        50% {
-          transform: scale(1.03);
-        }
-      }
-      @keyframes buddyCelebrate {
+      @keyframes fxFloatUp {
         0%,
         100% {
           transform: translateY(0);
+          opacity: 0.85;
         }
         50% {
-          transform: translateY(-6px);
+          transform: translateY(-5px);
+          opacity: 1;
         }
       }
+      @keyframes fxSweep {
+        0% {
+          transform: translateX(-100%);
+        }
+        100% {
+          transform: translateX(100%);
+        }
+      }
+      @keyframes fxPop {
+        0%,
+        100% {
+          transform: scale(0.8);
+          opacity: 0.6;
+        }
+        50% {
+          transform: scale(1.2);
+          opacity: 1;
+        }
+      }
+      @keyframes fxConfettiFall {
+        0% {
+          transform: translateY(0) rotate(0deg);
+          opacity: 1;
+        }
+        100% {
+          transform: translateY(52px) rotate(180deg);
+          opacity: 0;
+        }
+      }
+      @keyframes fxZzzRise {
+        0%,
+        100% {
+          transform: translateY(0);
+          opacity: 0.4;
+        }
+        50% {
+          transform: translateY(-8px);
+          opacity: 1;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .buddy-avatar-wrap,
-        .buddy-avatar-wrap[data-state] {
+        .buddy-avatar-wrap[data-state] .pet-motion-body,
+        .fx-ring,
+        .fx-typing-pill i,
+        .fx-thought,
+        .fx-scan-beam,
+        .fx-sparkle,
+        .fx-confetti,
+        .fx-zzz {
           animation: none !important;
           transition: none !important;
         }
@@ -255,10 +571,15 @@ export class BuddyCompanionComponent {
 
   constructor() {
     effect(() => {
-      // Reset imageFailed whenever pet or state changes so fallback doesn't stick
       this.imageSrc();
       this.imageFailed.set(false);
     });
+  }
+
+  onStageInteract(): void {
+    if (this.state.buddyState() === 'sleeping') {
+      this.state.setBuddyState('idle', `${this.pet().name} is awake and ready!`);
+    }
   }
 
   choosePet(petId: PetId): void {
