@@ -311,6 +311,12 @@ interface DisplayTurnTrace {
         display: flex;
         gap: 0.5rem;
       }
+      @media (max-width: 640px) {
+        .messages-pane {
+          min-height: 180px;
+          max-height: 240px;
+        }
+      }
     `,
   ],
 })

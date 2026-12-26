@@ -9,6 +9,7 @@ import { CartPanelComponent } from './features/cart/cart-panel.component';
 import { CatalogPageComponent } from './features/catalog/catalog.component';
 import { ConfirmationModalComponent } from './shared/components/confirmation-modal.component';
 import { BuddyCompanionComponent } from './shared/components/buddy-companion.component';
+import { RoamingPetStageComponent } from './shared/components/roaming-pet-stage.component';
 import { AuthPageComponent } from './features/auth/auth-page.component';
 import { OrdersPageComponent } from './features/orders/orders-page.component';
 import { ProfilePageComponent } from './features/profile/profile-page.component';
@@ -693,6 +694,49 @@ describe('Twiggy Genie Frontend', () => {
       (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
     ).find((b) => b.textContent?.trim() === 'Confirm Cancel');
     expect(confirmBtn).toBeTruthy();
+    appState.resetAll();
+  });
+
+  it('mounts RoamingPetStageComponent, activates roaming in idle, hides on modal, and wakes/greets on click', () => {
+    const appState = TestBed.inject(AppStateService);
+    appState.selectPet('buddy');
+    appState.setBuddyState('idle');
+
+    const fixture = TestBed.createComponent(RoamingPetStageComponent);
+    const comp = fixture.componentInstance;
+    let interacted = 0;
+    comp.interact.subscribe(() => {
+      interacted += 1;
+    });
+    fixture.detectChanges();
+
+    expect(comp.roamingActive()).toBe(true);
+    const actor = (fixture.nativeElement as HTMLElement).querySelector(
+      '.roaming-pet-actor',
+    ) as HTMLButtonElement | null;
+    expect(actor).toBeTruthy();
+    expect(actor!.getAttribute('data-facing')).toBe('right');
+
+    // Clicking sleeping pet wakes it to idle and emits interact
+    appState.setBuddyState('sleeping');
+    fixture.detectChanges();
+    expect(comp.roamingActive()).toBe(false);
+    actor!.click();
+    fixture.detectChanges();
+    expect(appState.buddyState()).toBe('idle');
+    expect(interacted).toBe(1);
+
+    // Clicking awake pet greets with success and emits interact
+    actor!.click();
+    fixture.detectChanges();
+    expect(appState.buddyState()).toBe('success');
+    expect(interacted).toBe(2);
+
+    // Modal open hides roaming lane so dialogs are never obstructed
+    fixture.componentRef.setInput('modalOpen', true);
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).querySelector('.roaming-lane')).toBeNull();
+
     appState.resetAll();
   });
 });

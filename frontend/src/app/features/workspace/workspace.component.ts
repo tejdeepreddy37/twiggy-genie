@@ -5,6 +5,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { OrderOut, OrderPreviewResponse } from '../../core/models/api.models';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal.component';
 import { BuddyCompanionComponent } from '../../shared/components/buddy-companion.component';
+import { RoamingPetStageComponent } from '../../shared/components/roaming-pet-stage.component';
 import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
 import { AppStateService } from '../../shared/state/app-state.service';
 import { CartPanelComponent } from '../cart/cart-panel.component';
@@ -27,6 +28,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
     CartPanelComponent,
     ConfirmationModalComponent,
     BuddyCompanionComponent,
+    RoamingPetStageComponent,
     PaiseToRupeesPipe,
   ],
   template: `
@@ -152,6 +154,11 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
         (close)="modalPreview.set(null)"
         (placed)="onOrderPlaced($event)"
       />
+
+      <app-roaming-pet-stage
+        [modalOpen]="modalPreview() !== null"
+        (interact)="focusGenieChat()"
+      />
     </div>
   `,
   styles: [
@@ -204,7 +211,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
       .main-grid {
         max-width: 1240px;
         margin: 1rem auto;
-        padding: 0 1rem 2rem;
+        padding: 0 1rem 7.5rem;
         display: grid;
         grid-template-columns: minmax(0, 1fr) 340px;
         gap: 1rem;
@@ -240,6 +247,16 @@ export class WorkspaceComponent implements OnInit {
     this.mobileMenuOpen.set(false);
     if (tab !== 'orders') {
       this.orderPlacedBanner.set(null);
+    }
+  }
+
+  focusGenieChat(): void {
+    this.selectTab('chat');
+    if (typeof document !== 'undefined') {
+      setTimeout(() => {
+        const input = document.querySelector<HTMLInputElement>('app-genie-chat input[name="draft"]');
+        input?.focus();
+      }, 40);
     }
   }
 
