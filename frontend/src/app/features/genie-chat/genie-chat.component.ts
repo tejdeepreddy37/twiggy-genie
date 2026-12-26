@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, OnDestroy, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
 import {
@@ -12,6 +13,7 @@ import {
 import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
 import { resolvePetStateImage } from '../../shared/models/pet-catalog';
 import { AppStateService } from '../../shared/state/app-state.service';
+import { ActiveTab } from '../workspace/workspace.component';
 
 interface DisplayTurnTrace {
   userMessageId: string;
@@ -113,7 +115,11 @@ interface DisplayTurnTrace {
                 <strong>{{ msg.role === 'user' ? 'You' : 'Twiggy Genie' }}</strong>
                 <span>#{{ msg.sequence_no }}</span>
               </div>
-              <div style="white-space:pre-wrap;">{{ msg.content }}</div>
+              @if (msg.role === 'assistant') {
+                <div class="md-body" [innerHTML]="renderMarkdown(msg.content)"></div>
+              } @else {
+                <div style="white-space:pre-wrap;">{{ msg.content }}</div>
+              }
             </div>
           }
         }
@@ -122,7 +128,7 @@ interface DisplayTurnTrace {
           <div class="msg-bubble msg-assistant">
             <div class="msg-meta">
               <strong>Twiggy Genie</strong>
-              <span>Streaming...</span>
+              <span>Thinking...</span>
             </div>
             @if (streamingTools().length) {
               <div class="trace-list" style="margin-bottom:0.4rem;">
@@ -139,12 +145,22 @@ interface DisplayTurnTrace {
               </div>
             }
             @if (streamingReply()) {
-              <div style="white-space:pre-wrap;">{{ streamingReply() }}</div>
+              <div class="md-body" [innerHTML]="renderMarkdown(streamingReply())"></div>
             } @else {
-              <span class="muted">Genie is verifying constraints & running tools...</span>
+              <div class="typing-row">
+                <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+                <span class="muted" style="font-size:0.82rem;">Genie is verifying constraints &amp; running tools...</span>
+              </div>
             }
           </div>
         }
+      </div>
+
+      <div class="assistant-shortcuts" aria-label="Quick app navigation">
+        <button type="button" class="chip-btn" (click)="navigateTab.emit('catalog')">🔍 Discover Menus</button>
+        <button type="button" class="chip-btn" (click)="navigateTab.emit('cart')">🛒 Open My Cart</button>
+        <button type="button" class="chip-btn" (click)="navigateTab.emit('planner')">🗓️ Meal Planner</button>
+        <button type="button" class="chip-btn" (click)="navigateTab.emit('profile')">⚙️ Diet &amp; Address</button>
       </div>
 
       @if (latestTrace(); as trace) {
@@ -400,6 +416,52 @@ interface DisplayTurnTrace {
         display: flex;
         gap: 0.5rem;
       }
+      .assistant-shortcuts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
+      .typing-row {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+      }
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        display: inline-block;
+        animation: genieBounce 1.1s infinite ease-in-out;
+      }
+      .dot:nth-child(2) { animation-delay: 0.15s; }
+      .dot:nth-child(3) { animation-delay: 0.3s; }
+      @keyframes genieBounce {
+        0%, 80%, 100% { transform: scale(0.65); opacity: 0.45; }
+        40% { transform: scale(1); opacity: 1; }
+      }
+      .md-body {
+        line-height: 1.55;
+        font-size: 0.92rem;
+      }
+      .md-body :global(p) {
+        margin: 0.3rem 0;
+      }
+      .md-body :global(ul) {
+        margin: 0.35rem 0;
+        padding-left: 1.25rem;
+      }
+      .md-body :global(li) {
+        margin: 0.2rem 0;
+      }
+      .md-body :global(strong) {
+        color: var(--ink);
+      }
+      .md-body :global(h4) {
+        margin: 0.45rem 0 0.2rem;
+        font-size: 0.94rem;
+        color: var(--accent-dark);
+      }
       @media (max-width: 640px) {
         .starter-grid {
           grid-template-columns: 1fr;
@@ -417,9 +479,11 @@ interface DisplayTurnTrace {
 })
 export class GenieChatComponent implements OnInit, OnDestroy {
   private readonly api = inject(ApiClientService);
+  private readonly sanitizer = inject(DomSanitizer);
   readonly state = inject(AppStateService);
 
   @Output() openPreviewModal = new EventEmitter<OrderPreviewResponse>();
+  @Output() navigateTab = new EventEmitter<ActiveTab>();
 
   readonly messages = signal<ConversationMessageOut[]>([]);
   readonly latestTrace = signal<DisplayTurnTrace | null>(null);
@@ -466,6 +530,56 @@ export class GenieChatComponent implements OnInit, OnDestroy {
 
   petAvatarSrc(): string | null {
     return resolvePetStateImage(this.state.selectedPet(), this.state.buddyState());
+  }
+
+  renderMarkdown(raw: string): SafeHtml {
+    const escaped = (raw || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    const lines = escaped.split(/\r?\n/);
+    const out: string[] = [];
+    let inList = false;
+
+    const inline = (s: string) =>
+      s
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        if (inList) {
+          out.push('</ul>');
+          inList = false;
+        }
+        continue;
+      }
+      const bullet = trimmed.match(/^[-*•]\s+(.*)$/);
+      if (bullet) {
+        if (!inList) {
+          out.push('<ul>');
+          inList = true;
+        }
+        out.push(`<li>${inline(bullet[1])}</li>`);
+        continue;
+      }
+      if (inList) {
+        out.push('</ul>');
+        inList = false;
+      }
+      const heading = trimmed.match(/^#{1,4}\s+(.*)$/);
+      if (heading) {
+        out.push(`<h4>${inline(heading[1])}</h4>`);
+      } else {
+        out.push(`<p>${inline(trimmed)}</p>`);
+      }
+    }
+    if (inList) {
+      out.push('</ul>');
+    }
+    return this.sanitizer.bypassSecurityTrustHtml(out.join(''));
   }
 
   async ngOnInit(): Promise<void> {

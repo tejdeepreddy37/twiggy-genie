@@ -81,7 +81,14 @@ describe('Twiggy Genie Frontend', () => {
         ProfilePageComponent,
         BuddyCompanionComponent,
       ],
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideRouter([
+          { path: 'app', children: [] },
+          { path: 'auth', children: [] },
+        ]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+      ],
     }).compileComponents();
   });
 
@@ -808,10 +815,28 @@ describe('Twiggy Genie Frontend', () => {
       total: 1,
     });
     await fixture.whenStable();
+    for (const mReq of httpMock.match((r) => r.url.includes('/menu'))) {
+      mReq.flush({
+        restaurant: {
+          id: 'R101',
+          name: 'Green Bowl Kitchen',
+          city: 'Bengaluru',
+          cuisine: 'Healthy',
+          lat: 12.91,
+          lng: 77.61,
+          price_band: 2,
+          rating: 4.7,
+          open_hours: '09:00-23:00',
+          is_open: true,
+        },
+        dishes: [],
+      });
+    }
+    await fixture.whenStable();
     fixture.detectChanges();
 
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Your Daily Progress');
+    expect(el.textContent).toContain('Daily Calories');
     expect(el.textContent).toContain('Switch Pet');
     expect(el.textContent).toContain('Green Bowl Kitchen');
     expect(el.querySelector('app-buddy-companion')).toBeTruthy();

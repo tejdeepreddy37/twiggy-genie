@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, EventEmitter, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ALLOWED_ALLERGENS, ALLOWED_CITIES, DietType } from '../../core/models/api.models';
 import { AppStateService } from '../../shared/state/app-state.service';
@@ -177,7 +177,14 @@ export const CITY_LOCALITIES: Record<string, CityLocalityOption[]> = {
           </div>
         </div>
 
-        <div style="display:flex;justify-content:flex-end;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+          @if (state.cart()?.items?.length) {
+            <button type="button" class="btn btn-secondary" (click)="goToCart.emit()">
+              ← Return to Cart &amp; Checkout
+            </button>
+          } @else {
+            <span></span>
+          }
           <button type="submit" class="btn btn-primary" [disabled]="saving()">
             {{ saving() ? 'Saving...' : 'Save Preferences' }}
           </button>
@@ -246,6 +253,8 @@ export class ProfilePageComponent implements OnInit {
   readonly state = inject(AppStateService);
   readonly allergensList = ALLOWED_ALLERGENS;
   readonly cities = ALLOWED_CITIES;
+
+  @Output() goToCart = new EventEmitter<void>();
 
   readonly allergens = signal<string[]>([]);
   readonly saving = signal(false);
@@ -324,6 +333,18 @@ export class ProfilePageComponent implements OnInit {
       this.lat = prof.default_lat;
       this.lng = prof.default_lng;
       this.allergens.set([...prof.allergens]);
+      const match = this.localitiesForCity().find(
+        (loc) =>
+          this.lat !== null &&
+          this.lng !== null &&
+          Math.abs(loc.lat - this.lat) < 0.001 &&
+          Math.abs(loc.lng - this.lng) < 0.001,
+      );
+      if (match) {
+        this.selectedLocality = match.label;
+      } else if (this.lat !== null && this.lng !== null) {
+        this.selectedLocality = 'Current GPS Location';
+      }
     }
   }
 
@@ -333,6 +354,10 @@ export class ProfilePageComponent implements OnInit {
   }
 
   async save(): Promise<void> {
+    if (this.budgetRupees !== null && (Number.isNaN(this.budgetRupees) || this.budgetRupees <= 0)) {
+      this.errorMsg.set('Budget must be greater than ₹0 or left blank.');
+      return;
+    }
     this.saving.set(true);
     this.savedBanner.set(null);
     this.errorMsg.set(null);
@@ -347,7 +372,11 @@ export class ProfilePageComponent implements OnInit {
         default_lat: this.lat,
         default_lng: this.lng,
       });
-      this.savedBanner.set(`Saved profile preferences (version ${updated.version}).`);
+      const readyNote =
+        updated.default_address && updated.default_lat !== null && updated.default_lng !== null
+          ? ' Delivery location verified for checkout.'
+          : ' Add a locality and street address before checkout.';
+      this.savedBanner.set(`Saved profile preferences (version ${updated.version}).${readyNote}`);
     } catch (err) {
       this.errorMsg.set(this.state.extractError(err));
     } finally {

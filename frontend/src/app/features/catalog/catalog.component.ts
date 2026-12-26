@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, EventEmitter, OnInit, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
@@ -9,6 +9,7 @@ import {
   RestaurantSummary,
   VegType,
 } from '../../core/models/api.models';
+import { resolveCuisineImage, resolveDishImage } from '../../shared/models/food-images';
 import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
 import { AppStateService } from '../../shared/state/app-state.service';
 
@@ -115,45 +116,50 @@ import { AppStateService } from '../../shared/state/app-state.service';
           <div class="rest-grid">
             @for (r of visibleRestaurants(); track r.id) {
               <div class="rest-card" [class.selected]="selectedMenu()?.restaurant?.id === r.id">
-                <div class="rest-banner">
-                  <span class="rest-cuisine-tag">{{ r.cuisine }}</span>
-                  <div style="display:flex;align-items:center;gap:0.35rem;">
-                    <button
-                      type="button"
-                      class="fav-btn"
-                      [class.active]="state.favouriteRestaurantIds().includes(r.id)"
-                      [attr.aria-label]="'Toggle favourite ' + r.name"
-                      [attr.aria-pressed]="state.favouriteRestaurantIds().includes(r.id)"
-                      (click)="state.toggleFavouriteRestaurant(r.id)"
-                    >
-                      {{ state.favouriteRestaurantIds().includes(r.id) ? '♥' : '♡' }}
-                    </button>
-                    <span class="badge" [class.badge-veg]="r.is_open" [class.badge-nonveg]="!r.is_open">
-                      {{ r.is_open ? 'Open' : 'Closed' }}
-                    </span>
-                  </div>
-                </div>
-                <div class="rest-top">
-                  <button type="button" class="rest-open-btn" (click)="openMenu(r.id)">
-                    <strong>{{ r.name }}</strong>
+                <div class="rest-photo-wrap">
+                  <img
+                    class="rest-photo"
+                    [src]="cuisineImg(r)"
+                    [alt]="r.cuisine + ' at ' + r.name"
+                    loading="lazy"
+                    (click)="openMenu(r.id)"
+                  />
+                  <span class="rest-status-chip" [class.closed]="!r.is_open">
+                    {{ r.is_open ? 'Open' : 'Closed' }}
+                  </span>
+                  <button
+                    type="button"
+                    class="fav-btn fav-overlay"
+                    [class.active]="state.favouriteRestaurantIds().includes(r.id)"
+                    [attr.aria-label]="'Toggle favourite ' + r.name"
+                    [attr.aria-pressed]="state.favouriteRestaurantIds().includes(r.id)"
+                    (click)="state.toggleFavouriteRestaurant(r.id)"
+                  >
+                    {{ state.favouriteRestaurantIds().includes(r.id) ? '♥' : '♡' }}
                   </button>
-                  <span class="badge badge-neutral">★ {{ r.rating }}</span>
                 </div>
-                <button type="button" class="rest-meta-btn" (click)="openMenu(r.id)">
-                  <div class="muted" style="font-size:0.82rem;">
-                    {{ r.city }} · {{ priceTier(r.price_band) }} · Hours {{ r.open_hours }}
+                <div class="rest-body">
+                  <div class="rest-top">
+                    <button type="button" class="rest-open-btn" (click)="openMenu(r.id)">
+                      <strong>{{ r.name }}</strong>
+                    </button>
+                    <span class="badge badge-veg">★ {{ r.rating }}</span>
                   </div>
-                  <div class="rest-card-foot">
-                    <span class="muted" style="font-size:0.78rem;">
-                      @if (r.min_eta_minutes) {
-                        From {{ r.min_eta_minutes }} min
-                      } @else {
-                        Live menu available
-                      }
-                    </span>
-                    <span class="view-menu-link">View Menu →</span>
-                  </div>
-                </button>
+                  <button type="button" class="rest-meta-btn" (click)="openMenu(r.id)">
+                    <div class="muted" style="font-size:0.82rem;">
+                      {{ r.cuisine }} · {{ r.city }} · {{ priceTier(r.price_band) }}
+                    </div>
+                    <div class="rest-card-foot">
+                      <span class="muted" style="font-size:0.78rem;">
+                        Hours {{ r.open_hours }}
+                        @if (r.min_eta_minutes) {
+                          · from {{ r.min_eta_minutes }}m
+                        }
+                      </span>
+                      <span class="view-menu-link">View Menu →</span>
+                    </div>
+                  </button>
+                </div>
               </div>
             }
           </div>
@@ -190,7 +196,12 @@ import { AppStateService } from '../../shared/state/app-state.service';
           </div>
 
           @if (cartNotice()) {
-            <div class="banner-success" style="margin:0.65rem 0;">{{ cartNotice() }}</div>
+            <div class="banner-success" style="margin:0.65rem 0;display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+              <span>{{ cartNotice() }}</span>
+              <button type="button" class="btn btn-primary btn-sm" (click)="openCart.emit()">
+                Open My Cart →
+              </button>
+            </div>
           }
           @if (menuError()) {
             <div class="banner-error" style="margin:0.65rem 0;">{{ menuError() }}</div>
@@ -204,7 +215,15 @@ import { AppStateService } from '../../shared/state/app-state.service';
             <div class="dish-list">
               @for (dish of menu.dishes; track dish.id) {
                 <div class="dish-row">
-                  <div style="flex:1;">
+                  <img
+                    class="dish-thumb"
+                    [src]="dishImg(dish.name, menu.restaurant.cuisine)"
+                    [alt]="dish.name"
+                    width="78"
+                    height="66"
+                    loading="lazy"
+                  />
+                  <div style="flex:1;min-width:0;">
                     <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
                       <strong>{{ dish.name }}</strong>
                       <span
@@ -356,28 +375,76 @@ import { AppStateService } from '../../shared/state/app-state.service';
       }
       .rest-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-        gap: 0.65rem;
-        margin-top: 0.9rem;
+        grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+        gap: 0.9rem;
+        margin-top: 0.95rem;
       }
       .rest-card {
         display: flex;
         flex-direction: column;
-        gap: 0.35rem;
         text-align: left;
         border: 1px solid var(--border);
-        border-radius: 14px;
+        border-radius: 16px;
         background: var(--surface);
-        padding: 0.75rem;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        overflow: hidden;
+        padding: 0;
+        transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
       }
       .rest-card:hover {
+        transform: translateY(-2px);
         border-color: #c4b5fd;
-        box-shadow: 0 8px 20px rgba(109, 40, 217, 0.08);
+        box-shadow: 0 12px 24px rgba(109, 40, 217, 0.1);
       }
       .rest-card.selected {
         border-color: var(--accent);
         background: var(--accent-soft);
+      }
+      .rest-photo-wrap {
+        position: relative;
+        height: 146px;
+        overflow: hidden;
+      }
+      .rest-photo {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        cursor: pointer;
+      }
+      .rest-status-chip {
+        position: absolute;
+        top: 0.55rem;
+        left: 0.55rem;
+        background: rgba(220, 252, 231, 0.95);
+        color: #166534;
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+      }
+      .rest-status-chip.closed {
+        background: rgba(254, 226, 226, 0.95);
+        color: #991b1b;
+      }
+      .fav-overlay {
+        position: absolute;
+        top: 0.5rem;
+        right: 0.5rem;
+        background: rgba(255, 255, 255, 0.94);
+      }
+      .rest-body {
+        padding: 0.75rem 0.85rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+      }
+      .dish-thumb {
+        width: 78px;
+        height: 66px;
+        object-fit: cover;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        flex-shrink: 0;
       }
       .rest-top {
         display: flex;
@@ -478,6 +545,8 @@ export class CatalogPageComponent implements OnInit {
   private readonly api = inject(ApiClientService);
   readonly state = inject(AppStateService);
 
+  @Output() openCart = new EventEmitter<void>();
+
   readonly cities = ALLOWED_CITIES;
   readonly restaurants = signal<RestaurantSummary[]>([]);
   readonly selectedMenu = signal<MenuResponse | null>(null);
@@ -511,6 +580,14 @@ export class CatalogPageComponent implements OnInit {
 
   priceTier(band: number): string {
     return '₹'.repeat(Math.max(1, Math.min(4, band || 1)));
+  }
+
+  cuisineImg(r: RestaurantSummary): string {
+    return resolveCuisineImage(r.cuisine, r.name);
+  }
+
+  dishImg(name: string, cuisine?: string): string {
+    return resolveDishImage(name, cuisine);
   }
 
   applyCuisineChip(chip: string): void {

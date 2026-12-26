@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
 import { DishOut, RestaurantSummary } from '../../core/models/api.models';
+import { resolveDishImage } from '../../shared/models/food-images';
 import { PaiseToRupeesPipe } from '../../shared/pipes/paise-to-rupees.pipe';
 import { AppStateService } from '../../shared/state/app-state.service';
 
@@ -86,26 +87,44 @@ interface PlannedSlot {
 
                 @if (s.dish && s.restaurant) {
                   <div class="slot-dish">
+                    <img
+                      class="slot-photo"
+                      [src]="dishImg(s.dish.name, s.restaurant.cuisine)"
+                      [alt]="s.dish.name"
+                      loading="lazy"
+                    />
                     <div class="head-row">
                       <strong>{{ s.dish.name }}</strong>
                       <span class="badge badge-veg">{{ s.dish.veg_type }}</span>
                     </div>
                     <div class="muted" style="font-size:0.8rem;">
                       {{ s.restaurant.name }} · ★ {{ s.dish.rating }} · Prep {{ s.dish.prep_minutes }}m
+                      @if (s.dish.allergens.length) {
+                        · Allergens: {{ s.dish.allergens.join(', ') }}
+                      }
                     </div>
                     <div class="muted" style="font-size:0.76rem;">
                       Nutritional breakdown not provided by restaurant.
                     </div>
                     <div class="slot-foot">
                       <strong>{{ s.dish.price_paise | paiseToRupees }}</strong>
-                      <button
-                        type="button"
-                        class="btn btn-primary btn-sm"
-                        [disabled]="addingDishId() === s.dish.id"
-                        (click)="addPlannedDish(s.dish)"
-                      >
-                        {{ addingDishId() === s.dish.id ? 'Adding...' : 'Add to Cart' }}
-                      </button>
+                      <div style="display:flex;gap:0.4rem;">
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm"
+                          (click)="askGenieForPlan.emit()"
+                        >
+                          Ask Genie
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-sm"
+                          [disabled]="addingDishId() === s.dish.id"
+                          (click)="addPlannedDish(s.dish)"
+                        >
+                          {{ addingDishId() === s.dish.id ? 'Adding...' : 'Add to Cart' }}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 } @else {
@@ -347,6 +366,14 @@ interface PlannedSlot {
         gap: 0.35rem;
         margin-top: auto;
       }
+      .slot-photo {
+        width: 100%;
+        height: 136px;
+        object-fit: cover;
+        border-radius: 10px;
+        display: block;
+        margin-bottom: 0.25rem;
+      }
       .slot-foot {
         display: flex;
         justify-content: space-between;
@@ -476,6 +503,10 @@ export class HealthPageComponent implements OnInit, OnChanges {
   proteinG: number | null = null;
   carbsG: number | null = null;
   fatG: number | null = null;
+
+  dishImg(name: string, cuisine?: string): string {
+    return resolveDishImage(name, cuisine);
+  }
 
   async ngOnInit(): Promise<void> {
     if (this.mode === 'planner') {
