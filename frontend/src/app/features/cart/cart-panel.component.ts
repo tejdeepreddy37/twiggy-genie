@@ -41,9 +41,16 @@ import { AppStateService } from '../../shared/state/app-state.service';
 
       @if (state.cart(); as cart) {
         @if (!cart.items.length) {
-          <p class="muted" style="font-size:0.9rem;margin:1rem 0;">
+          <p class="muted" style="font-size:0.9rem;margin:0.85rem 0 0.65rem;">
             Your cart is empty. Ask Twiggy Genie or browse restaurants to add dishes.
           </p>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="browseCatalog.emit()"
+          >
+            Browse Restaurants & Menus
+          </button>
         } @else {
           <div class="cart-list">
             @for (item of cart.items; track item.dish_id) {
@@ -152,6 +159,7 @@ export class CartPanelComponent {
   readonly state = inject(AppStateService);
 
   @Output() previewReady = new EventEmitter<OrderPreviewResponse>();
+  @Output() browseCatalog = new EventEmitter<void>();
 
   readonly busy = signal(false);
   readonly errorMsg = signal<string | null>(null);

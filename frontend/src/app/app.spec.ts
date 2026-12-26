@@ -10,6 +10,7 @@ import { CatalogPageComponent } from './features/catalog/catalog.component';
 import { ConfirmationModalComponent } from './shared/components/confirmation-modal.component';
 import { BuddyCompanionComponent } from './shared/components/buddy-companion.component';
 import { AuthPageComponent } from './features/auth/auth-page.component';
+import { OrdersPageComponent } from './features/orders/orders-page.component';
 import { ProfilePageComponent } from './features/profile/profile-page.component';
 import { PaiseToRupeesPipe } from './shared/pipes/paise-to-rupees.pipe';
 import { AppStateService, BuddyState } from './shared/state/app-state.service';
@@ -652,6 +653,46 @@ describe('Twiggy Genie Frontend', () => {
     expect(appState.activeSessionId()).toBe('sess-keep-1');
     expect(appState.cart()?.total_paise).toBe(15000);
     comp.choosePet('buddy');
+    appState.resetAll();
+  });
+
+  it('requires two-step confirmation before cancelling an order in OrdersPageComponent', () => {
+    const appState = TestBed.inject(AppStateService);
+    appState.orders.set([
+      {
+        id: 'ord-cancel-ui-1',
+        restaurant_id: 'R1',
+        restaurant_name: 'Spice Garden',
+        status: 'PLACED',
+        total_paise: 25000,
+        delivery_address: '12 MG Road',
+        delivery_lat: 12.97,
+        delivery_lng: 77.59,
+        prep_minutes: 15,
+        eta_minutes: 25,
+        items: [],
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    ]);
+
+    const fixture = TestBed.createComponent(OrdersPageComponent);
+    fixture.detectChanges();
+
+    const firstCancelBtn = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
+    ).find((b) => b.textContent?.trim() === 'Cancel Order');
+    expect(firstCancelBtn).toBeTruthy();
+    firstCancelBtn!.click();
+    fixture.detectChanges();
+
+    // No HTTP call should have fired yet; Confirm Cancel + Keep Order must appear
+    const httpMock = TestBed.inject(HttpTestingController);
+    httpMock.expectNone('/api/v1/orders/ord-cancel-ui-1/cancel');
+    const confirmBtn = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('button'),
+    ).find((b) => b.textContent?.trim() === 'Confirm Cancel');
+    expect(confirmBtn).toBeTruthy();
     appState.resetAll();
   });
 });

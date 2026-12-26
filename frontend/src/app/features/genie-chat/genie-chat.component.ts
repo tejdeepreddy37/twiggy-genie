@@ -499,8 +499,9 @@ export class GenieChatComponent implements OnInit, OnDestroy {
       } else if (orderPlacedInTurn) {
         this.state.pendingPreview.set(null);
       }
+      const petName = this.state.selectedPet().name;
       if (orderPlacedInTurn) {
-        this.state.setBuddyState('order-placed', 'Order placed! Check Orders for tracking.', 5000);
+        this.state.setBuddyState('order-placed', `${petName}: Order placed! Check Orders for tracking.`, 5000);
       } else if (turnFailed) {
         this.state.setBuddyState(
           'idle',
@@ -511,7 +512,7 @@ export class GenieChatComponent implements OnInit, OnDestroy {
       } else if (hasToolError) {
         this.state.setBuddyState('idle', 'A step hit a guardrail or error — check the trace.');
       } else {
-        this.state.setBuddyState('success', 'Ready! Review your options.', 3500);
+        this.state.setBuddyState('success', `${petName} is ready! Review your options.`, 3500);
       }
       this.latestTrace.set({
         userMessageId: res.user_message_id,

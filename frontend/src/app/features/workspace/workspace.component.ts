@@ -140,7 +140,10 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
 
         <div class="side-col">
           <app-buddy-companion />
-          <app-cart-panel (previewReady)="openModal($event)" />
+          <app-cart-panel
+            (previewReady)="openModal($event)"
+            (browseCatalog)="selectTab('catalog')"
+          />
         </div>
       </main>
 
