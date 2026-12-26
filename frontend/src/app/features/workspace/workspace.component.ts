@@ -35,6 +35,9 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
         <div class="topbar-inner">
           <div class="brand">
             <strong>Twiggy Genie</strong>
+            <span class="badge badge-neutral">
+              {{ state.selectedPet().monogram }} {{ state.selectedPet().name }}
+            </span>
             @if (state.profile(); as p) {
               <span class="badge badge-veg">{{ p.diet }}</span>
               @if (p.default_city) {
@@ -51,13 +54,28 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
             }
           </div>
 
-          <nav class="nav-tabs" aria-label="Main Sections">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm mobile-menu-btn"
+            [attr.aria-expanded]="mobileMenuOpen()"
+            aria-controls="workspace-nav"
+            (click)="mobileMenuOpen.set(!mobileMenuOpen())"
+          >
+            {{ mobileMenuOpen() ? 'Close Menu' : 'Menu' }}
+          </button>
+
+          <nav
+            id="workspace-nav"
+            class="nav-tabs"
+            [class.mobile-open]="mobileMenuOpen()"
+            aria-label="Main Sections"
+          >
             <button
               type="button"
               class="btn btn-sm"
               [class.btn-primary]="activeTab() === 'chat'"
               [class.btn-secondary]="activeTab() !== 'chat'"
-              (click)="activeTab.set('chat')"
+              (click)="selectTab('chat')"
             >
               Genie Chat
             </button>
@@ -66,7 +84,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
               class="btn btn-sm"
               [class.btn-primary]="activeTab() === 'catalog'"
               [class.btn-secondary]="activeTab() !== 'catalog'"
-              (click)="activeTab.set('catalog')"
+              (click)="selectTab('catalog')"
             >
               Restaurants & Menus
             </button>
@@ -75,7 +93,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
               class="btn btn-sm"
               [class.btn-primary]="activeTab() === 'orders'"
               [class.btn-secondary]="activeTab() !== 'orders'"
-              (click)="activeTab.set('orders')"
+              (click)="selectTab('orders')"
             >
               Orders ({{ state.orders().length }})
             </button>
@@ -84,7 +102,7 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
               class="btn btn-sm"
               [class.btn-primary]="activeTab() === 'profile'"
               [class.btn-secondary]="activeTab() !== 'profile'"
-              (click)="activeTab.set('profile')"
+              (click)="selectTab('profile')"
             >
               Profile
             </button>
@@ -163,6 +181,23 @@ type ActiveTab = 'chat' | 'catalog' | 'orders' | 'profile';
         gap: 0.45rem;
         flex-wrap: wrap;
       }
+      .mobile-menu-btn {
+        display: none;
+      }
+      @media (max-width: 768px) {
+        .mobile-menu-btn {
+          display: inline-flex;
+        }
+        .nav-tabs {
+          display: none;
+          width: 100%;
+          padding-top: 0.5rem;
+          border-top: 1px solid var(--border);
+        }
+        .nav-tabs.mobile-open {
+          display: flex;
+        }
+      }
       .main-grid {
         max-width: 1240px;
         margin: 1rem auto;
@@ -193,8 +228,14 @@ export class WorkspaceComponent implements OnInit {
   readonly state = inject(AppStateService);
 
   readonly activeTab = signal<ActiveTab>('chat');
+  readonly mobileMenuOpen = signal(false);
   readonly modalPreview = signal<OrderPreviewResponse | null>(null);
   readonly orderPlacedBanner = signal<OrderOut | null>(null);
+
+  selectTab(tab: ActiveTab): void {
+    this.activeTab.set(tab);
+    this.mobileMenuOpen.set(false);
+  }
 
   async ngOnInit(): Promise<void> {
     await this.state.refreshBootstrap();

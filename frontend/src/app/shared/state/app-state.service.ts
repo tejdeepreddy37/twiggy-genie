@@ -1,4 +1,4 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ApiClientService } from '../../core/api/api-client.service';
 import {
@@ -9,16 +9,23 @@ import {
   ProfileCreateOrUpdate,
   ProfileOut,
 } from '../../core/models/api.models';
+import { PET_BY_ID, PetId, PetState, isValidPetId } from '../models/pet-catalog';
 
-export type BuddyState =
-  | 'idle'
-  | 'listening'
-  | 'typing'
-  | 'thinking'
-  | 'searching'
-  | 'success'
-  | 'order-placed'
-  | 'sleeping';
+export type BuddyState = PetState;
+
+const SELECTED_PET_STORAGE_KEY = 'twiggy_genie_selected_pet_v1';
+
+function loadPersistedPetId(): PetId {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(SELECTED_PET_STORAGE_KEY);
+      if (isValidPetId(raw)) return raw;
+    }
+  } catch {
+    // Ignore storage access errors in restricted environments
+  }
+  return 'buddy';
+}
 
 const BUDDY_DEFAULT_CAPTIONS: Record<BuddyState, string> = {
   idle: 'Ready to help you order safely!',
@@ -43,10 +50,28 @@ export class AppStateService {
   readonly pendingPreview = signal<OrderPreviewResponse | null>(null);
   readonly latestPlacedOrder = signal<OrderOut | null>(null);
   readonly globalError = signal<string | null>(null);
+  readonly selectedPetId = signal<PetId>(loadPersistedPetId());
+  readonly selectedPet = computed(() => PET_BY_ID[this.selectedPetId()]);
   readonly buddyState = signal<BuddyState>('idle');
   readonly buddyCaption = signal<string>(BUDDY_DEFAULT_CAPTIONS.idle);
   private buddyResetTimer: ReturnType<typeof setTimeout> | null = null;
   private buddySleepTimer: ReturnType<typeof setTimeout> | null = null;
+
+  selectPet(petId: PetId): void {
+    if (!isValidPetId(petId)) return;
+    this.selectedPetId.set(petId);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SELECTED_PET_STORAGE_KEY, petId);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+
+  setPetState(state: PetState, caption?: string, autoResetMs = 0): void {
+    this.setBuddyState(state, caption, autoResetMs);
+  }
 
   setBuddyState(state: BuddyState, caption?: string, autoResetMs = 0): void {
     if (this.buddyResetTimer) {

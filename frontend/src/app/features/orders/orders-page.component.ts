@@ -97,14 +97,33 @@ const LIFECYCLE_STEPS: OrderStatus[] = [
                     Track Status
                   </button>
                   @if (canCancel(order.status)) {
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-sm"
-                      [disabled]="cancellingId() === order.id"
-                      (click)="cancelOrder(order.id)"
-                    >
-                      {{ cancellingId() === order.id ? 'Cancelling...' : 'Cancel Order' }}
-                    </button>
+                    @if (confirmCancelId() === order.id) {
+                      <button
+                        type="button"
+                        class="btn btn-danger btn-sm"
+                        [disabled]="cancellingId() === order.id"
+                        (click)="cancelOrder(order.id)"
+                      >
+                        {{ cancellingId() === order.id ? 'Cancelling...' : 'Confirm Cancel' }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        [disabled]="cancellingId() === order.id"
+                        (click)="confirmCancelId.set(null)"
+                      >
+                        Keep Order
+                      </button>
+                    } @else {
+                      <button
+                        type="button"
+                        class="btn btn-danger btn-sm"
+                        [disabled]="cancellingId() === order.id"
+                        (click)="confirmCancelId.set(order.id)"
+                      >
+                        Cancel Order
+                      </button>
+                    }
                   }
                 </div>
               </div>
@@ -180,6 +199,7 @@ export class OrdersPageComponent implements OnInit {
   readonly lifecycleSteps = LIFECYCLE_STEPS;
 
   readonly cancellingId = signal<string | null>(null);
+  readonly confirmCancelId = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly errorMsg = signal<string | null>(null);
 
@@ -216,6 +236,7 @@ export class OrdersPageComponent implements OnInit {
 
   async cancelOrder(orderId: string): Promise<void> {
     this.cancellingId.set(orderId);
+    this.confirmCancelId.set(null);
     this.errorMsg.set(null);
     this.notice.set(null);
     try {

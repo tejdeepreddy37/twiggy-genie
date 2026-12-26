@@ -613,4 +613,45 @@ describe('Twiggy Genie Frontend', () => {
       appState.resetAll();
     }
   });
+
+  it('supports selecting all 7 pets, persists selection, and preserves cart/session state', () => {
+    const appState = TestBed.inject(AppStateService);
+    const fixture = TestBed.createComponent(BuddyCompanionComponent);
+    const comp = fixture.componentInstance;
+
+    appState.activeSessionId.set('sess-keep-1');
+    appState.cart.set({
+      cart_id: 'c-keep-1',
+      version: 2,
+      restaurant_id: 'R1',
+      restaurant: { id: 'R1', name: 'R1', city: 'Bengaluru', is_open: true },
+      items: [],
+      total_paise: 15000,
+    });
+
+    comp.selectorOpen.set(true);
+    fixture.detectChanges();
+    const radios = (fixture.nativeElement as HTMLElement).querySelectorAll('[role="radio"]');
+    expect(radios.length).toBe(7);
+
+    // Switch to Mia (uses verified Mia image for idle/typing)
+    comp.choosePet('mia');
+    appState.setPetState('typing');
+    fixture.detectChanges();
+    const miaImg = (fixture.nativeElement as HTMLElement).querySelector('img')!;
+    expect(miaImg.getAttribute('src')).toContain('/assets/pets/mia/mia_typing.jpg');
+
+    // Switch to Draco (uses monogram emblem fallback while individual portrait is pending)
+    comp.choosePet('draco');
+    fixture.detectChanges();
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Draco');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('The Brave Dragon');
+    expect(localStorage.getItem('twiggy_genie_selected_pet_v1')).toBe('draco');
+
+    // Switching pets must NOT reset session or cart
+    expect(appState.activeSessionId()).toBe('sess-keep-1');
+    expect(appState.cart()?.total_paise).toBe(15000);
+    comp.choosePet('buddy');
+    appState.resetAll();
+  });
 });
